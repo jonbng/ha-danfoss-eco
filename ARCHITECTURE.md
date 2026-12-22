@@ -20,13 +20,17 @@ Measured on an Eco2 (firmware 2.08) in December 2026:
 - Attempts that ran past a minute never recovered, so attempts last 45 seconds and are retried.
 
 Therefore: one connection per task, long attempts, no overlap, and callers cannot cancel an attempt.
-After a change the connection is kept for 30 seconds so that further changes go through right away.
+After a change the connection is kept for 10 seconds so that further changes go through right away.
 
 ## Protocol notes
 
 - Values are XXTEA encrypted with every 32-bit word byte-swapped. Battery and device information are plain.
-- The secret key characteristic only exists while the thermostat is in pairing mode, which it announces by
-  setting bit 2 in the digit its Bluetooth name starts with.
+- Danfoss' specification (AM537459627139en) is the reference. Error bits are not in it.
+- The mode byte is a set of bits: 1 is schedule, 2 is vacation. 4 is reserved and only cleared.
+- The secret key characteristic only exists in pairing mode. The remembered list of characteristics can
+  therefore be outdated: when one is missing the cache is cleared.
+- The clock is UTC. The thermostat adds the offset itself, and summer time if that option is on, so the
+  offset must be the one for winter.
 - Settings are changed by reading them, editing the known bytes and writing them back in the same session.
 
 ## Tests

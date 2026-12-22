@@ -18,15 +18,19 @@ from collections.abc import Awaitable, Callable
 import logging
 from typing import TYPE_CHECKING, Any
 
-from bleak.exc import BleakError
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 import bleak_retry_connector
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
+from homeassistant.util.hass_dict import HassKey
 
 from .protocol import (
     KEY_LENGTH,
+    PLAIN_UUIDS,
+    SCHEDULE_UUIDS,
     STATE_UUIDS,
+    UUID_BATTERY,
     UUID_PIN,
     UUID_SECRET_KEY,
     UUID_SETTINGS,
@@ -36,6 +40,7 @@ from .protocol import (
     decrypt_checked,
     encode_pin,
     encrypt,
+    is_pin_required,
     parse_state,
 )
 
@@ -50,11 +55,23 @@ ATTEMPT_TIMEOUT = 45.0
 ATTEMPTS = 3
 RETRY_DELAY = 3.0
 GATT_TIMEOUT = 30.0
-LINGER_SECONDS = 30.0
+# Right after a restart nothing was heard yet, and announcements can be far apart.
+SEEN_TIMEOUT = 300
+_CONNECT_LOCK: HassKey[asyncio.Lock] = HassKey("danfoss_eco_connect_lock")
+# Being connected costs battery, so only bridge the time between two taps.
+LINGER_SECONDS = 10.0
 
 
 class EcoConnectionError(Exception):
     """The thermostat could not be reached."""
+
+
+class EcoNotSeenError(EcoConnectionError):
+    """No adapter or proxy heard the thermostat."""
+
+
+class EcoPinError(Exception):
+    """The thermostat did not accept the PIN."""
 
 
 class EcoNotPairingError(Exception):
@@ -84,12 +101,13 @@ class EcoClient:
         self._address = address
         self._pin = pin
         self._lock = asyncio.Lock()
+        self._plain: dict[str, bytes] = {}
         self._held: BleakClient | None = None
         self._held_until = 0.0
 
     async def async_read(self, key: bytes) -> tuple[EcoState, dict[str, bytes]]:
         """Read the full state. Also returns the raw values."""
-        return await self._run(lambda client: _read_state(client, key))
+        return await self._run(lambda client: self._read_state(client, key))
 
     async def async_write(
         self, key: bytes, changes: Changes
@@ -100,11 +118,15 @@ class EcoClient:
             # Edit what is on the device now, not what we read half an hour ago.
             current = {
                 uuid: decrypt_checked(uuid, await _read(client, uuid), key)
-                for uuid in (UUID_SETTINGS, UUID_TEMPERATURE)
+                for uuid in (
+                    UUID_SETTINGS,
+                    UUID_TEMPERATURE,
+                    *(SCHEDULE_UUIDS if changes.touches_schedule else ()),
+                )
             }
             for uuid, payload in changes.payloads(current).items():
                 await _write(client, uuid, encrypt(payload, key))
-            return await _read_state(client, key)
+            return await self._read_state(client, key)
 
         return await self._run(session, linger=True)
 
@@ -121,7 +143,7 @@ class EcoClient:
             key = (await _read(client, UUID_SECRET_KEY))[:KEY_LENGTH]
             if len(key) != KEY_LENGTH or not any(key):
                 raise EcoNotPairingError
-            return key, *await _read_state(client, key)
+            return key, *await self._read_state(client, key)
 
         return await self._run(session)
 
@@ -145,6 +167,8 @@ class EcoClient:
     ) -> T:
         async with self._lock:
             error: Exception | None = None
+            if self._held is None:
+                await self._wait_until_seen()
             for attempt in range(1, ATTEMPTS + 1):
                 if attempt > 1:
                     await asyncio.sleep(RETRY_DELAY)
@@ -177,15 +201,58 @@ class EcoClient:
         try:
             async with asyncio.timeout(GATT_TIMEOUT):
                 if not reused:
-                    await _write(client, UUID_PIN, encode_pin(self._pin))
+                    await self._unlock(client)
                 result = await session(client)
             keep = linger or reused
             return result
+        except BleakCharacteristicNotFoundError:
+            # The list of characteristics is remembered between connections, and it
+            # is different in pairing mode. Forget it, or every retry fails too.
+            await client.clear_cache()
+            raise
         finally:
             if keep:
                 self._hold(client, extend=linger)
             else:
                 await self._disconnect(client)
+
+    async def _unlock(self, client: BleakClient) -> None:
+        try:
+            await _write(client, UUID_PIN, encode_pin(self._pin))
+        except BleakError as err:
+            seen = bluetooth.async_last_service_info(self._hass, self._address, True)
+            if client.is_connected and seen and is_pin_required(seen.name):
+                raise EcoPinError from err
+            raise
+
+    async def _read_state(
+        self, client: BleakClient, key: bytes
+    ) -> tuple[EcoState, dict[str, bytes]]:
+        # Model and versions do not change, so read them once to save battery.
+        known = {k: v for k, v in self._plain.items() if k != UUID_BATTERY}
+        raw = known | {
+            uuid: await _read(client, uuid) for uuid in STATE_UUIDS if uuid not in known
+        }
+        self._plain = {uuid: raw[uuid] for uuid in PLAIN_UUIDS}
+        return parse_state(raw, key), raw
+
+    async def _wait_until_seen(self) -> None:
+        if bluetooth.async_ble_device_from_address(
+            self._hass, self._address, connectable=True
+        ):
+            return
+        try:
+            await bluetooth.async_process_advertisements(
+                self._hass,
+                lambda _: True,
+                {"address": self._address, "connectable": True},
+                bluetooth.BluetoothScanningMode.PASSIVE,
+                SEEN_TIMEOUT,
+            )
+        except TimeoutError as err:
+            raise EcoNotSeenError(
+                "Not heard by any Bluetooth adapter or proxy"
+            ) from err
 
     async def _connect(self) -> BleakClient:
         # Look the device up every time, the best adapter or proxy may change.
@@ -193,10 +260,13 @@ class EcoClient:
             self._hass, self._address, connectable=True
         )
         if device is None:
-            raise EcoConnectionError("not seen by any connectable Bluetooth adapter")
-        return await establish_connection(
-            _patient_client_class(), device, self._address, max_attempts=1
-        )
+            raise EcoNotSeenError("Not heard by any Bluetooth adapter or proxy")
+        # Adapters and proxies connect to one device at a time. Thermostats that
+        # were polled together would otherwise use up each other's time.
+        async with self._hass.data.setdefault(_CONNECT_LOCK, asyncio.Lock()):
+            return await establish_connection(
+                _patient_client_class(), device, self._address, max_attempts=1
+            )
 
     def _hold(self, client: BleakClient, *, extend: bool) -> None:
         self._held = client
@@ -237,10 +307,3 @@ async def _read(client: BleakClient, uuid: str) -> bytes:
 
 async def _write(client: BleakClient, uuid: str, value: bytes) -> None:
     await client.write_gatt_char(uuid, value, response=True)
-
-
-async def _read_state(
-    client: BleakClient, key: bytes
-) -> tuple[EcoState, dict[str, bytes]]:
-    raw = {uuid: await _read(client, uuid) for uuid in STATE_UUIDS}
-    return parse_state(raw, key), raw

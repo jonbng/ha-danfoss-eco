@@ -24,7 +24,7 @@
           "pin": "PIN-kode"
         },
         "data_description": {
-          "pin": "Lad den stå på 0, medmindre du har valgt en PIN-kode i Danfoss-appen."
+          "pin": "PIN-koden, du har valgt i Danfoss-appen."
         }
       },
       "key": {
@@ -35,7 +35,7 @@
         },
         "data_description": {
           "secret_key": "32 tegn, 0-9 og a-f.",
-          "pin": "Lad den stå på 0, medmindre du har valgt en PIN-kode i Danfoss-appen."
+          "pin": "PIN-koden, du har valgt i Danfoss-appen."
         }
       }
     },
@@ -49,7 +49,8 @@
       "wrong_key": "Den hemmelige nøgle passer ikke til denne termostat.",
       "refused": "Termostaten ville ikke dele sine data. Tjek PIN-koden.",
       "invalid_key": "Nøglen skal være på 32 tegn og må kun bestå af 0-9 og a-f.",
-      "unknown": "Uventet fejl. Se loggen for detaljer."
+      "unknown": "Uventet fejl. Se loggen for detaljer.",
+      "wrong_pin": "Termostaten accepterede ikke PIN-koden."
     },
     "abort": {
       "already_configured": "Termostaten er allerede sat op.",
@@ -67,7 +68,7 @@
           "poll_interval": "Aflæs termostaten hvert"
         },
         "data_description": {
-          "poll_interval": "Hyppigere aflæsning bruger mere batteri. Ændringer, du laver i Home Assistant, sendes altid med det samme."
+          "poll_interval": "Hver anden time som standard. Danfoss anbefaler omkring 10 forbindelser om dagen, flere forkorter batteriets levetid. Ændringer, du laver i Home Assistant, sendes altid med det samme."
         }
       }
     }
@@ -86,16 +87,11 @@
       "clock_problem": {
         "name": "Uret er ikke indstillet"
       },
-      "valve_installed": {
-        "name": "Ventil monteret"
-      }
-    },
-    "button": {
-      "refresh": {
-        "name": "Opdater"
+      "mounted": {
+        "name": "Monteret på ventil"
       },
-      "sync_clock": {
-        "name": "Indstil ur"
+      "calibrated": {
+        "name": "Ventil kalibreret"
       }
     },
     "calendar": {
@@ -115,15 +111,15 @@
       },
       "vacation_temperature": {
         "name": "Ferietemperatur"
+      },
+      "home_temperature": {
+        "name": "Temperatur i tidsplan, når du er hjemme"
+      },
+      "away_temperature": {
+        "name": "Temperatur i tidsplan, når du er væk"
       }
     },
     "sensor": {
-      "home_temperature": {
-        "name": "Planlagt hjemmetemperatur"
-      },
-      "away_temperature": {
-        "name": "Planlagt temperatur når væk"
-      },
       "vacation_start": {
         "name": "Ferie starter"
       },
@@ -132,9 +128,6 @@
       },
       "last_contact": {
         "name": "Seneste kontakt"
-      },
-      "device_name": {
-        "name": "Navn på termostaten"
       }
     },
     "switch": {
@@ -144,15 +137,121 @@
       "adaptive_learning": {
         "name": "Adaptiv læring"
       },
-      "display_flip": {
-        "name": "Vend display"
-      },
-      "vertical_installation": {
-        "name": "Lodret montering"
-      },
-      "slow_regulation": {
-        "name": "Langsom regulering"
+      "daylight_saving": {
+        "name": "Automatisk sommertid"
       }
+    },
+    "select": {
+      "heat_control": {
+        "name": "Varmestyring",
+        "state": {
+          "quick": "Hurtig",
+          "moderate": "Moderat"
+        }
+      },
+      "display_rotation": {
+        "name": "Displayrotation",
+        "state": {
+          "horizontal": "Vandret",
+          "vertical": "Lodret"
+        }
+      },
+      "thermostat_orientation": {
+        "name": "Termostatens placering",
+        "state": {
+          "horizontal": "Vandret",
+          "vertical": "Lodret"
+        }
+      }
+    },
+    "text": {
+      "device_name": {
+        "name": "Navn på termostaten"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "away": "Ferie"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_schedule": {
+      "message": "Tidsplanen passer ikke til termostaten: {error}."
+    },
+    "invalid_vacation": {
+      "message": "Ferien skal slutte, efter den starter, og i fremtiden."
+    },
+    "invalid_name": {
+      "message": "Navnet skal være 1 til {max} byte langt. Bogstaver som æ og é tæller som to."
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "mon": "Mandag",
+        "tue": "Tirsdag",
+        "wed": "Onsdag",
+        "thu": "Torsdag",
+        "fri": "Fredag",
+        "sat": "Lørdag",
+        "sun": "Søndag"
+      }
+    },
+    "period": {
+      "fields": {
+        "start": {
+          "name": "Fra"
+        },
+        "end": {
+          "name": "Til"
+        }
+      }
+    }
+  },
+  "services": {
+    "set_schedule": {
+      "name": "Indstil ugeplan",
+      "description": "Bestemmer, hvornår hjemmetemperaturen gælder på de valgte dage. Resten af tiden gælder temperaturen for, når du er væk.",
+      "fields": {
+        "days": {
+          "name": "Dage",
+          "description": "De dage, der skal ændres. Andre dage beholder deres plan."
+        },
+        "periods": {
+          "name": "Hjemmeperioder",
+          "description": "Op til 3 om dagen, på hele eller halve timer. Lad feltet være tomt for at bruge temperaturen for væk hele dagen. Brug 00:00 som sluttid for midnat."
+        }
+      }
+    },
+    "set_vacation": {
+      "name": "Planlæg ferie",
+      "description": "Holder ferietemperaturen mellem to tidspunkter. Brug i stedet forudindstillingen Ferie for at starte nu.",
+      "fields": {
+        "start": {
+          "name": "Start",
+          "description": "Hvornår ferien starter."
+        },
+        "end": {
+          "name": "Slut",
+          "description": "Hvornår ferien slutter."
+        },
+        "temperature": {
+          "name": "Temperatur",
+          "description": "Ændrer også ferietemperaturen."
+        }
+      }
+    },
+    "cancel_vacation": {
+      "name": "Annuller ferie",
+      "description": "Afslutter den igangværende ferie eller annullerer den planlagte.",
+      "fields": {}
     }
   }
 }

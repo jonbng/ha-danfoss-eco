@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from datetime import datetime, timedelta
 import logging
 from typing import override
@@ -23,7 +22,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .client import EcoClient, EcoConnectionError
+from .client import EcoClient, EcoConnectionError, EcoPinError
 from .const import (
     CONF_PIN,
     CONF_POLL_INTERVAL,
@@ -31,9 +30,20 @@ from .const import (
     DEFAULT_PIN,
     DEFAULT_POLL_MINUTES,
     DOMAIN,
+    MAX_CLOCK_DRIFT_SECONDS,
+    RETRY_MINUTES,
     WRITE_DEBOUNCE_SECONDS,
 )
-from .protocol import Changes, EcoKeyError, EcoProtocolError, EcoState, parse_state
+from .protocol import (
+    Changes,
+    ConfigBit,
+    EcoKeyError,
+    EcoProtocolError,
+    EcoState,
+    ErrorBit,
+    is_battery_low,
+    parse_state,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,6 +51,7 @@ _LOGGER = logging.getLogger(__name__)
 SILENT_SECONDS = 10 * 60
 FAILURES_BEFORE_ISSUE = 2
 FAILURES_BEFORE_UNAVAILABLE = 3
+CLOCK_RETRY_INTERVAL = timedelta(days=1)
 
 type EcoConfigEntry = ConfigEntry[EcoCoordinator]
 
@@ -81,6 +92,7 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
             name=entry.title,
             update_interval=timedelta(minutes=minutes),
         )
+        self._poll_interval = timedelta(minutes=minutes)
         self.address: str = entry.data[CONF_ADDRESS]
         self.last_contact: datetime | None = None
         self._key = bytes.fromhex(entry.data[CONF_SECRET_KEY])
@@ -93,6 +105,7 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
         self._write_running = False
         self._cancel_timer: CALLBACK_TYPE | None = None
         self._failures = 0
+        self._clock_set: datetime | None = None
         self._issue_id = f"unreachable_{self.address}"
 
     async def async_start(self) -> None:
@@ -127,6 +140,8 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
             state, raw = await self._client.async_read(self._key)
         except EcoKeyError as err:
             raise ConfigEntryAuthFailed("The secret key does not match") from err
+        except EcoPinError as err:
+            raise ConfigEntryAuthFailed("The PIN does not match") from err
         except EcoProtocolError as err:
             raise UpdateFailed(str(err)) from err
         except EcoConnectionError as err:
@@ -137,7 +152,41 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
                 return self._with_pending(self._confirmed)
             raise UpdateFailedUnreachable(str(err)) from err
         await self._on_success(state, raw)
+        self._check_clock(state)
         return self._with_pending(state)
+
+    @callback
+    def _check_clock(self, state: EcoState) -> None:
+        """Set the clock like the Danfoss app does, the schedule depends on it.
+
+        The thermostat wants UTC and adds the offset itself, and summer time too if
+        that option is on. The offset must then be the one for winter.
+        """
+        now = dt_util.now()
+        offset = now.utcoffset() or timedelta()
+        if state.settings.flag(ConfigBit.DAYLIGHT_SAVING):
+            offset -= now.dst() or timedelta()
+        if (
+            state.clock is not None
+            and abs((now - state.clock).total_seconds()) <= MAX_CLOCK_DRIFT_SECONDS
+            and state.utc_offset == offset
+        ):
+            return
+        if self._clock_set and now - self._clock_set < CLOCK_RETRY_INTERVAL:
+            return
+        _LOGGER.debug("%s: setting the clock, it was %s", self.name, state.clock)
+        self._clock_set = now
+        self.async_change(Changes(clock=(now, offset)))
+
+    @property
+    def battery_low(self) -> bool:
+        """Return whether the thermostat warns about its battery."""
+        seen = bluetooth.async_last_service_info(self.hass, self.address, True)
+        return (
+            self.data.has_error(ErrorBit.LOW_BATTERY)
+            or self.data.has_error(ErrorBit.VERY_LOW_BATTERY)
+            or (seen is not None and is_battery_low(seen.name))
+        )
 
     # --- Writing ---
 
@@ -176,7 +225,7 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
                     state, raw = await self._client.async_write(
                         self._key, self._writing
                     )
-                except (EcoConnectionError, EcoProtocolError) as err:
+                except (EcoConnectionError, EcoPinError, EcoProtocolError) as err:
                     _LOGGER.error("%s: change was not saved: %s", self.name, err)
                     if isinstance(err, EcoConnectionError):
                         self._on_failure()
@@ -194,20 +243,14 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
             self._write_running = False
 
     def _with_pending(self, state: EcoState) -> EcoState:
-        pending = self._writing.merge(self._queued)
-        return replace(
-            state,
-            settings=pending.apply_to_settings(state.settings),
-            set_point=state.set_point
-            if pending.set_point is None
-            else pending.set_point,
-        )
+        return self._writing.merge(self._queued).apply(state)
 
     # --- Health ---
 
     async def _on_success(self, state: EcoState, raw: dict[str, bytes]) -> None:
         self._confirmed = state
         self._failures = 0
+        self.update_interval = self._poll_interval
         self.last_contact = dt_util.utcnow()
         ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
         await async_save_state(self.hass, self.address, raw)
@@ -216,6 +259,9 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
     def _on_failure(self) -> None:
         """Explain a thermostat that has gone completely silent."""
         self._failures += 1
+        self.update_interval = min(
+            self._poll_interval, timedelta(minutes=RETRY_MINUTES)
+        )
         seen = bluetooth.async_last_service_info(self.hass, self.address, True)
         silent = seen is None or self.hass.loop.time() - seen.time > SILENT_SECONDS
         if self._failures >= FAILURES_BEFORE_ISSUE and silent:

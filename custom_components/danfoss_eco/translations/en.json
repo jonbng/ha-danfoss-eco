@@ -24,7 +24,7 @@
           "pin": "PIN"
         },
         "data_description": {
-          "pin": "Leave at 0 unless you set a PIN in the Danfoss app."
+          "pin": "The PIN set in the Danfoss app."
         }
       },
       "key": {
@@ -35,7 +35,7 @@
         },
         "data_description": {
           "secret_key": "32 characters, 0-9 and a-f.",
-          "pin": "Leave at 0 unless you set a PIN in the Danfoss app."
+          "pin": "The PIN set in the Danfoss app."
         }
       }
     },
@@ -49,7 +49,8 @@
       "wrong_key": "The secret key does not match this thermostat.",
       "refused": "The thermostat refused to share its data. Check the PIN.",
       "invalid_key": "The key must be 32 characters, using only 0-9 and a-f.",
-      "unknown": "Unexpected error. See the log for details."
+      "unknown": "Unexpected error. See the log for details.",
+      "wrong_pin": "The thermostat did not accept the PIN."
     },
     "abort": {
       "already_configured": "This thermostat is already set up.",
@@ -67,7 +68,7 @@
           "poll_interval": "Read the thermostat every"
         },
         "data_description": {
-          "poll_interval": "Reading more often uses more battery. Changes you make in Home Assistant are always sent right away."
+          "poll_interval": "Every 2 hours by default. Danfoss advises about 10 connections a day, more shortens battery life. Changes you make in Home Assistant are always sent right away."
         }
       }
     }
@@ -86,16 +87,11 @@
       "clock_problem": {
         "name": "Clock not set"
       },
-      "valve_installed": {
-        "name": "Valve installed"
-      }
-    },
-    "button": {
-      "refresh": {
-        "name": "Refresh"
+      "mounted": {
+        "name": "Mounted on valve"
       },
-      "sync_clock": {
-        "name": "Set clock"
+      "calibrated": {
+        "name": "Valve calibrated"
       }
     },
     "calendar": {
@@ -115,15 +111,15 @@
       },
       "vacation_temperature": {
         "name": "Vacation temperature"
+      },
+      "home_temperature": {
+        "name": "Schedule home temperature"
+      },
+      "away_temperature": {
+        "name": "Schedule away temperature"
       }
     },
     "sensor": {
-      "home_temperature": {
-        "name": "Scheduled home temperature"
-      },
-      "away_temperature": {
-        "name": "Scheduled away temperature"
-      },
       "vacation_start": {
         "name": "Vacation start"
       },
@@ -132,9 +128,6 @@
       },
       "last_contact": {
         "name": "Last contact"
-      },
-      "device_name": {
-        "name": "Name on thermostat"
       }
     },
     "switch": {
@@ -144,15 +137,121 @@
       "adaptive_learning": {
         "name": "Adaptive learning"
       },
-      "display_flip": {
-        "name": "Flip display"
-      },
-      "vertical_installation": {
-        "name": "Vertical installation"
-      },
-      "slow_regulation": {
-        "name": "Slow regulation"
+      "daylight_saving": {
+        "name": "Automatic summer time"
       }
+    },
+    "select": {
+      "heat_control": {
+        "name": "Heat control",
+        "state": {
+          "quick": "Quick",
+          "moderate": "Moderate"
+        }
+      },
+      "display_rotation": {
+        "name": "Display rotation",
+        "state": {
+          "horizontal": "Horizontal",
+          "vertical": "Vertical"
+        }
+      },
+      "thermostat_orientation": {
+        "name": "Thermostat orientation",
+        "state": {
+          "horizontal": "Horizontal",
+          "vertical": "Vertical"
+        }
+      }
+    },
+    "text": {
+      "device_name": {
+        "name": "Name on thermostat"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "away": "Vacation"
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_schedule": {
+      "message": "This schedule does not fit the thermostat: {error}."
+    },
+    "invalid_vacation": {
+      "message": "The vacation must end after it starts, and in the future."
+    },
+    "invalid_name": {
+      "message": "The name must be 1 to {max} bytes long. Letters like æ and é count as two."
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
+      }
+    },
+    "period": {
+      "fields": {
+        "start": {
+          "name": "From"
+        },
+        "end": {
+          "name": "To"
+        }
+      }
+    }
+  },
+  "services": {
+    "set_schedule": {
+      "name": "Set weekly schedule",
+      "description": "Sets when the home temperature applies on the chosen days. The away temperature applies the rest of the time.",
+      "fields": {
+        "days": {
+          "name": "Days",
+          "description": "The days to change. Other days keep their schedule."
+        },
+        "periods": {
+          "name": "Home periods",
+          "description": "Up to 3 per day, on the hour or half hour. Leave empty to stay on the away temperature all day. Use 00:00 as the end for midnight."
+        }
+      }
+    },
+    "set_vacation": {
+      "name": "Plan vacation",
+      "description": "Keeps the vacation temperature between two moments. To start now, use the away preset instead.",
+      "fields": {
+        "start": {
+          "name": "Start",
+          "description": "When the vacation starts."
+        },
+        "end": {
+          "name": "End",
+          "description": "When the vacation ends."
+        },
+        "temperature": {
+          "name": "Temperature",
+          "description": "Also changes the vacation temperature."
+        }
+      }
+    },
+    "cancel_vacation": {
+      "name": "Cancel vacation",
+      "description": "Ends the current vacation, or cancels the planned one.",
+      "fields": {}
     }
   }
 }

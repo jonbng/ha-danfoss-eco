@@ -15,9 +15,9 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import EcoConfigEntry
+from .coordinator import EcoConfigEntry, EcoCoordinator
 from .entity import EcoEntity
-from .protocol import ConfigBit, EcoState, ErrorBit
+from .protocol import ConfigBit, ErrorBit
 
 PARALLEL_UPDATES = 0
 
@@ -27,34 +27,38 @@ class EcoBinarySensorDescription(BinarySensorEntityDescription):
     """Describes a binary sensor."""
 
     entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC
-    value: Callable[[EcoState], bool]
+    value: Callable[[EcoCoordinator], bool]
 
 
 BINARY_SENSORS = (
     EcoBinarySensorDescription(
         key="low_battery",
         device_class=BinarySensorDeviceClass.BATTERY,
-        value=lambda s: (
-            s.has_error(ErrorBit.LOW_BATTERY) or s.has_error(ErrorBit.VERY_LOW_BATTERY)
-        ),
+        value=lambda c: c.battery_low,
     ),
     EcoBinarySensorDescription(
         key="valve_problem",
         translation_key="valve_problem",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        value=lambda s: s.has_error(ErrorBit.VALVE_DOES_NOT_CLOSE),
+        value=lambda c: c.data.has_error(ErrorBit.VALVE_DOES_NOT_CLOSE),
     ),
     EcoBinarySensorDescription(
         key="clock_problem",
         translation_key="clock_problem",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        value=lambda s: s.has_error(ErrorBit.INVALID_TIME),
+        value=lambda c: c.data.has_error(ErrorBit.INVALID_TIME),
+    ),
+    # Read-only on purpose: leaving mounting mode makes the motor run.
+    EcoBinarySensorDescription(
+        key="mounted",
+        translation_key="mounted",
+        value=lambda c: c.data.settings.flag(ConfigBit.MOUNTED),
     ),
     EcoBinarySensorDescription(
-        key="valve_installed",
-        translation_key="valve_installed",
+        key="calibrated",
+        translation_key="calibrated",
         entity_registry_enabled_default=False,
-        value=lambda s: s.settings.flag(ConfigBit.VALVE_INSTALLED),
+        value=lambda c: c.data.settings.flag(ConfigBit.CALIBRATED),
     ),
 )
 
@@ -78,4 +82,4 @@ class EcoBinarySensor(EcoEntity, BinarySensorEntity):
     @property
     @override
     def is_on(self) -> bool:
-        return self.entity_description.value(self.state_data)
+        return self.entity_description.value(self.coordinator)

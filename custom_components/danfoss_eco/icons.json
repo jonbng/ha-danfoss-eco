@@ -12,28 +12,49 @@
       "adaptive_learning": {
         "default": "mdi:brain"
       },
-      "display_flip": {
-        "default": "mdi:rotate-3d-variant"
-      },
-      "slow_regulation": {
-        "default": "mdi:speedometer-slow"
-      },
-      "vertical_installation": {
-        "default": "mdi:arrow-up-down"
+      "daylight_saving": {
+        "default": "mdi:sun-clock"
       }
     },
-    "button": {
-      "refresh": {
-        "default": "mdi:refresh"
+    "select": {
+      "heat_control": {
+        "default": "mdi:speedometer"
       },
-      "sync_clock": {
-        "default": "mdi:clock-check"
+      "display_rotation": {
+        "default": "mdi:screen-rotation"
+      },
+      "thermostat_orientation": {
+        "default": "mdi:rotate-90-degrees-ccw"
+      }
+    },
+    "binary_sensor": {
+      "mounted": {
+        "default": "mdi:pipe-valve"
+      },
+      "calibrated": {
+        "default": "mdi:tune"
       }
     },
     "sensor": {
       "last_contact": {
         "default": "mdi:bluetooth-connect"
       }
+    },
+    "text": {
+      "device_name": {
+        "default": "mdi:tag"
+      }
+    }
+  },
+  "services": {
+    "set_schedule": {
+      "service": "mdi:calendar-clock"
+    },
+    "set_vacation": {
+      "service": "mdi:beach"
+    },
+    "cancel_vacation": {
+      "service": "mdi:calendar-remove"
     }
   }
 }

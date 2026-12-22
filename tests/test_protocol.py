@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from custom_components.danfoss_eco import protocol as p
-from custom_components.danfoss_eco.protocol import Changes, ConfigBit, ScheduleMode
+from custom_components.danfoss_eco.protocol import Changes, ConfigBit, Settings
 
 from .conftest import KEY, make_raw
 
@@ -39,9 +39,10 @@ def test_parse_state(raw: dict[str, bytes]) -> None:
     assert state.name == "living room"
     assert state.clock == datetime.fromtimestamp(0x6B2ABAB9, UTC)
     assert state.utc_offset == timedelta(hours=1)
-    assert state.settings.mode is ScheduleMode.MANUAL
+    assert not state.settings.scheduled
+    assert not state.settings.on_vacation
     assert state.settings.temperature(p.TemperatureSetting.MAXIMUM) == 28
-    assert state.settings.flag(ConfigBit.VALVE_INSTALLED)
+    assert state.settings.flag(ConfigBit.MOUNTED)
     assert not state.settings.flag(ConfigBit.CHILD_LOCK)
     assert state.settings.vacation_start is None
     assert (state.home_temperature, state.away_temperature) == (21, 17)
@@ -86,22 +87,27 @@ def test_changes_only_touch_what_changed() -> None:
     assert Changes(set_point=21.5).payloads(current) == {
         p.UUID_TEMPERATURE: bytes([43, 45, 0, 0, 0, 0, 0, 0])
     }
-    written = Changes(
-        mode=ScheduleMode.SCHEDULED, flags={ConfigBit.CHILD_LOCK: True}
-    ).payloads(current)
+    written = Changes(scheduled=True, flags={ConfigBit.CHILD_LOCK: True}).payloads(
+        current
+    )
     expected = bytearray(settings)
     expected[0] |= 0x80
     expected[4] = 1
     assert written == {p.UUID_SETTINGS: bytes(expected)}
     # Writing what is already there is skipped for settings.
-    assert Changes(mode=ScheduleMode.MANUAL).payloads(current) == {}
+    assert Changes(scheduled=False).payloads(current) == {}
 
 
 def test_newer_changes_win() -> None:
     first = Changes(set_point=20, flags={ConfigBit.CHILD_LOCK: True})
-    merged = first.merge(Changes(set_point=22, flags={ConfigBit.DISPLAY_FLIP: True}))
+    merged = first.merge(
+        Changes(set_point=22, flags={ConfigBit.VERTICAL_DISPLAY: True})
+    )
     assert merged.set_point == 22
-    assert merged.flags == {ConfigBit.CHILD_LOCK: True, ConfigBit.DISPLAY_FLIP: True}
+    assert merged.flags == {
+        ConfigBit.CHILD_LOCK: True,
+        ConfigBit.VERTICAL_DISPLAY: True,
+    }
     assert not Changes()
     assert Changes(set_point=0)
 
@@ -123,3 +129,128 @@ def test_names_and_manifest() -> None:
         assert any(fnmatch(name, pattern) for pattern in patterns)
         # Home Assistant does not allow wildcards in the first three characters.
         assert all("*" not in pattern[:3] for pattern in patterns)
+
+
+def hours(*values: float) -> tuple[p.Period, ...]:
+    times = [timedelta(hours=value) for value in values]
+    return tuple(zip(times[::2], times[1::2], strict=True))
+
+
+def test_danfoss_examples() -> None:
+    """The examples printed in Danfoss' specification."""
+    assert p.encode_day(hours(0.5, 4.5, 8, 12, 19, 23)) == bytes.fromhex("01091018262e")
+    assert p.encode_day(hours(0, 4, 8, 15, 15, 23.5)) == bytes.fromhex("0008101e1e2f")
+    assert p.encode_temperature(26.5) == 53
+    settings = Settings(bytes.fromhex("5c22321401 30 576b9700 576e7240 0000"))
+    assert settings.flag(ConfigBit.MOUNTED)
+    assert settings.flag(ConfigBit.MODERATE_HEATING)
+    assert settings.vacation_start == datetime(2016, 6, 23, 8, tzinfo=UTC)
+    assert settings.vacation_end == datetime(2016, 6, 25, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "periods",
+    [
+        hours(6, 8, 9, 10, 11, 12, 13, 14),  # four periods
+        hours(8, 6),
+        hours(6, 9, 8, 10),
+        hours(6.25, 8),
+        hours(20, 25),
+    ],
+)
+def test_impossible_days(periods: tuple[p.Period, ...]) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011
+        p.encode_day(periods)
+
+
+def decrypted(raw: dict[str, bytes]) -> dict[str, bytes]:
+    return {uuid: p.decrypt(raw[uuid], KEY) for uuid in p.ENCRYPTED_LENGTHS}
+
+
+def test_schedule_change_keeps_other_days(raw: dict[str, bytes]) -> None:
+    current = decrypted(raw)
+    # Sunday lives in the third part, so only that one is written.
+    written = Changes(days={6: hours(9, 24)}).payloads(current)
+    assert written == {p.UUID_SCHEDULE_3: bytes.fromhex("0c2d00000000123000000000")}
+    written = Changes(days={2: ()}, away_temperature=16.5).payloads(current)
+    assert list(written) == [p.UUID_SCHEDULE_1]
+    assert written[p.UUID_SCHEDULE_1] == bytes.fromhex(
+        "2a210c10202d00000c10202d0000000000000000"
+    )
+
+
+def test_expected_state_matches_what_is_written(raw: dict[str, bytes]) -> None:
+    """What Home Assistant shows while waiting equals the later result."""
+    changes = Changes(
+        set_point=19,
+        scheduled=True,
+        flags={ConfigBit.CHILD_LOCK: True},
+        home_temperature=22,
+        days={0: hours(7, 9), 5: ()},
+        name="kitchen",
+    )
+    written = decrypted(raw) | changes.payloads(decrypted(raw))
+    after = raw | {uuid: p.encrypt(value, KEY) for uuid, value in written.items()}
+    assert changes.apply(p.parse_state(raw, KEY)) == p.parse_state(after, KEY)
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_vacation_returns_to_previous_mode(
+    raw: dict[str, bytes], scheduled: bool
+) -> None:
+    before = p.parse_state(raw, KEY).settings.with_scheduled(scheduled)
+    away = Changes(vacation=True).apply_to_settings(before)
+    assert away.on_vacation
+    assert away.scheduled is scheduled
+    assert Changes(vacation=False).apply_to_settings(away) == before
+
+
+def test_ending_a_vacation_drops_its_dates(raw: dict[str, bytes]) -> None:
+    dates = datetime(2026, 12, 24, tzinfo=UTC), datetime(2027, 1, 2, tzinfo=UTC)
+    settings = p.parse_state(raw, KEY).settings.with_vacation_dates(dates)
+    assert (settings.vacation_start, settings.vacation_end) == dates
+    # Not away yet: choosing "none" must not cancel the planned vacation.
+    assert Changes(vacation=False).apply_to_settings(settings) == settings
+    away = settings.with_vacation(True)
+    for changes in (Changes(vacation=False), Changes(scheduled=True)):
+        ended = changes.apply_to_settings(away)
+        assert not ended.on_vacation
+        assert ended.vacation_start is None
+    cancelled = Changes(vacation=False, vacation_dates=()).apply_to_settings(settings)
+    assert cancelled.vacation_start is None
+
+
+def test_mode_overrides_earlier_vacation_request() -> None:
+    assert Changes(vacation=True).merge(Changes(scheduled=True)).vacation is None
+    assert Changes(scheduled=True).merge(Changes(vacation=True)).vacation is True
+
+
+def test_advertised_flags() -> None:
+    assert p.is_pin_required("1;0:04:2F:00:00:01;eTRV")
+    assert p.is_battery_low("2;0:04:2F:00:00:01;eTRV")
+    assert not p.is_battery_low("5;0:04:2F:00:00:01;eTRV")
+
+
+@pytest.mark.parametrize("name", ["", "sixteen letters!", "øøøøøøøø"])
+def test_bad_names(name: str) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011
+        p.encode_name(name)
+
+
+def test_translations_match() -> None:
+    def keys(data: dict, path: str = "") -> set[str]:
+        return {
+            key
+            for name, value in data.items()
+            for key in (
+                keys(value, f"{path}{name}.")
+                if isinstance(value, dict)
+                else {path + name}
+            )
+        }
+
+    english, danish = (
+        json.loads((COMPONENT / f"translations/{language}.json").read_text())
+        for language in ("en", "da")
+    )
+    assert keys(english) == keys(danish)

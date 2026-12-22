@@ -25,7 +25,6 @@ class EcoSwitchDescription(SwitchEntityDescription):
     bit: ConfigBit
 
 
-# Options that depend on how the thermostat is mounted are off by default.
 SWITCHES = (
     EcoSwitchDescription(
         key="child_lock", translation_key="child_lock", bit=ConfigBit.CHILD_LOCK
@@ -36,19 +35,10 @@ SWITCHES = (
         bit=ConfigBit.ADAPTIVE_LEARNING,
     ),
     EcoSwitchDescription(
-        key="display_flip", translation_key="display_flip", bit=ConfigBit.DISPLAY_FLIP
-    ),
-    EcoSwitchDescription(
-        key="vertical_installation",
-        translation_key="vertical_installation",
+        key="daylight_saving",
+        translation_key="daylight_saving",
         entity_registry_enabled_default=False,
-        bit=ConfigBit.VERTICAL_INSTALLATION,
-    ),
-    EcoSwitchDescription(
-        key="slow_regulation",
-        translation_key="slow_regulation",
-        entity_registry_enabled_default=False,
-        bit=ConfigBit.SLOW_REGULATION,
+        bit=ConfigBit.DAYLIGHT_SAVING,
     ),
 )
 

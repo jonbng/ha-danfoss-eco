@@ -29,7 +29,12 @@ from homeassistant.helpers.selector import (
 )
 import voluptuous as vol
 
-from .client import EcoClient, EcoConnectionError, EcoNotPairingError
+from .client import (
+    EcoClient,
+    EcoConnectionError,
+    EcoNotPairingError,
+    EcoPinError,
+)
 from .const import (
     CONF_PIN,
     CONF_POLL_INTERVAL,
@@ -48,6 +53,7 @@ from .protocol import (
     EcoState,
     is_eco_name,
     is_pairing_name,
+    is_pin_required,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -149,6 +155,13 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
 
     # --- Getting the key ---
 
+    def _pin_schema(self) -> dict[Any, Any]:
+        """Ask for a PIN only if the thermostat announces that it has one."""
+        seen = bluetooth.async_last_service_info(self.hass, self._address, True)
+        if seen and is_pin_required(seen.name):
+            return {vol.Required(CONF_PIN, default=self._pin): _PIN}
+        return {}
+
     async def async_step_method(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -164,13 +177,13 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Read the key from the thermostat after a button press."""
         if user_input is not None:
-            self._pin = user_input[CONF_PIN]
+            self._pin = user_input.get(CONF_PIN, self._pin)
             self._key = None
             return await self.async_step_pairing()
         errors, self._errors = self._errors, {}
         return self.async_show_form(
             step_id="pair",
-            data_schema=vol.Schema({vol.Required(CONF_PIN, default=self._pin): _PIN}),
+            data_schema=vol.Schema(self._pin_schema()),
             errors=errors,
         )
 
@@ -180,7 +193,7 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
         """Use a key the user already has."""
         errors, self._errors = self._errors, {}
         if user_input is not None:
-            self._pin = user_input[CONF_PIN]
+            self._pin = user_input.get(CONF_PIN, self._pin)
             self._key = _parse_key(user_input[CONF_SECRET_KEY].strip())
             if self._key:
                 return await self.async_step_checking()
@@ -188,10 +201,7 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="key",
             data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_SECRET_KEY): str,
-                    vol.Required(CONF_PIN, default=self._pin): _PIN,
-                }
+                {vol.Required(CONF_SECRET_KEY): str, **self._pin_schema()}
             ),
             errors=errors,
         )
@@ -229,6 +239,8 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
         match err:
             case None:
                 return None
+            case EcoPinError():
+                return "wrong_pin"
             case EcoNotPairingError():
                 return "not_pairing"
             case EcoConnectionError():

@@ -47,22 +47,6 @@ SENSORS = (
         value=lambda c: c.data.battery,
     ),
     EcoSensorDescription(
-        key="home_temperature",
-        translation_key="home_temperature",
-        device_class=SensorDeviceClass.TEMPERATURE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        value=lambda c: c.data.home_temperature,
-    ),
-    EcoSensorDescription(
-        key="away_temperature",
-        translation_key="away_temperature",
-        device_class=SensorDeviceClass.TEMPERATURE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        value=lambda c: c.data.away_temperature,
-    ),
-    EcoSensorDescription(
         key="vacation_start",
         translation_key="vacation_start",
         device_class=SensorDeviceClass.TIMESTAMP,
@@ -82,13 +66,6 @@ SENSORS = (
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
         value=lambda c: c.last_contact,
-    ),
-    EcoSensorDescription(
-        key="name",
-        translation_key="device_name",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        value=lambda c: c.data.name,
     ),
 )
 

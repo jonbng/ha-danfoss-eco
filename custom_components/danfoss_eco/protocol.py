@@ -1,12 +1,13 @@
 """Danfoss Eco payloads: encryption, parsing and editing. No I/O, no HA imports.
 
-Protocol knowledge comes from libetrv, esphome-danfoss-eco and Eco2.
+Follows Danfoss' "Common Bluetooth API Specification, Danfoss eTRV"
+(AM537459627139en). Error bits are not in there and come from esphome-danfoss-eco.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
 import struct
@@ -43,7 +44,9 @@ STATE_UUIDS = (*PLAIN_UUIDS, *ENCRYPTED_LENGTHS)
 
 KEY_LENGTH = 16
 NAME_SUFFIX = ";eTRV"
-_PAIRING_FLAG = 0x4
+_FLAG_PIN_SET = 0x1
+_FLAG_LOW_BATTERY = 0x2
+_FLAG_SETUP = 0x4
 _DELTA = 0x9E3779B9
 _MASK = 0xFFFFFFFF
 
@@ -61,12 +64,27 @@ def is_eco_name(name: str | None) -> bool:
     return bool(name) and name.endswith(NAME_SUFFIX)
 
 
-def is_pairing_name(name: str | None) -> bool:
-    """Whether the advertised name says the timer button was just pressed."""
+def _advertised(name: str | None, flag: int) -> bool:
+    """Read a flag from the digit an advertised name starts with."""
     if not is_eco_name(name):
         return False
     flags = name.partition(";")[0]
-    return flags.isdecimal() and bool(int(flags) & _PAIRING_FLAG)
+    return flags.isdecimal() and bool(int(flags) & flag)
+
+
+def is_pairing_name(name: str | None) -> bool:
+    """Whether the button was just pressed."""
+    return _advertised(name, _FLAG_SETUP)
+
+
+def is_pin_required(name: str | None) -> bool:
+    """Whether a PIN was set in the Danfoss app."""
+    return _advertised(name, _FLAG_PIN_SET)
+
+
+def is_battery_low(name: str | None) -> bool:
+    """Whether the battery voltage is low."""
+    return _advertised(name, _FLAG_LOW_BATTERY)
 
 
 def encode_pin(pin: int) -> bytes:
@@ -123,23 +141,16 @@ def encrypt(data: bytes, key: bytes) -> bytes:
 # --- Payloads ----------------------------------------------------------------
 
 
-class ScheduleMode(IntEnum):
-    """Operating mode stored in the settings."""
-
-    MANUAL = 0
-    SCHEDULED = 1
-    VACATION = 3
-    HOLD = 5
-
-
 class ConfigBit(IntEnum):
     """Bit positions in the first settings byte."""
 
-    ADAPTIVE_LEARNING = 0
-    VERTICAL_INSTALLATION = 2
-    DISPLAY_FLIP = 3
-    SLOW_REGULATION = 4
-    VALVE_INSTALLED = 6
+    ADAPTIVE_LEARNING = 0  # "Forecast" in the specification
+    DAYLIGHT_SAVING = 1
+    VERTICAL_THERMOSTAT = 2
+    VERTICAL_DISPLAY = 3
+    MODERATE_HEATING = 4
+    CALIBRATED = 5
+    MOUNTED = 6
     CHILD_LOCK = 7
 
 
@@ -162,8 +173,19 @@ class TemperatureSetting(IntEnum):
 
 
 _MODE_OFFSET = 4
+_MODE_SCHEDULE = 0x1
+_MODE_VACATION = 0x2
 _VACATION_START = 6
 _VACATION_END = 10
+
+LOWEST_TEMPERATURE = 5.0
+HIGHEST_TEMPERATURE = 28.0
+MAX_PERIODS = 3
+_HALF_HOUR = timedelta(minutes=30)
+_DAY_LENGTH = MAX_PERIODS * 2
+
+type Vacation = tuple[datetime, datetime]
+type Period = tuple[timedelta, timedelta]
 
 
 def encode_temperature(value: float) -> int:
@@ -194,12 +216,14 @@ class Settings:
         return self.raw[which] / 2
 
     @property
-    def mode(self) -> ScheduleMode | None:
-        """Return the operating mode, or None if it is not a known one."""
-        try:
-            return ScheduleMode(self.raw[_MODE_OFFSET])
-        except ValueError:
-            return None
+    def scheduled(self) -> bool:
+        """Return whether the weekly schedule is on."""
+        return bool(self.raw[_MODE_OFFSET] & _MODE_SCHEDULE)
+
+    @property
+    def on_vacation(self) -> bool:
+        """Return whether vacation mode is on."""
+        return bool(self.raw[_MODE_OFFSET] & _MODE_VACATION)
 
     @property
     def vacation_start(self) -> datetime | None:
@@ -223,9 +247,23 @@ class Settings:
         """Return a copy with a temperature changed."""
         return self._replace(which, bytes([encode_temperature(value)]))
 
-    def with_mode(self, mode: ScheduleMode) -> Settings:
-        """Return a copy with the operating mode changed."""
-        return self._replace(_MODE_OFFSET, bytes([mode]))
+    def with_scheduled(self, on: bool) -> Settings:
+        """Select the schedule or manual mode. Ends vacation and pause."""
+        return self._replace(_MODE_OFFSET, bytes([_MODE_SCHEDULE if on else 0]))
+
+    def with_vacation(self, on: bool) -> Settings:
+        """Start or end vacation mode, returning to the mode from before."""
+        mode = self.raw[_MODE_OFFSET]
+        if on:
+            return self._replace(_MODE_OFFSET, bytes([mode | _MODE_VACATION]))
+        # Also drop the dates, or the thermostat would go straight back.
+        ended = self._replace(_MODE_OFFSET, bytes([mode & ~_MODE_VACATION]))
+        return ended.with_vacation_dates(None) if self.on_vacation else ended
+
+    def with_vacation_dates(self, dates: Vacation | None) -> Settings:
+        """Plan a vacation, or cancel the planned one."""
+        start, end = (int(d.timestamp()) for d in dates) if dates else (0, 0)
+        return self._replace(_VACATION_START, struct.pack(">II", start, end))
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,12 +276,28 @@ class HomePeriod:
 
 
 def _parse_day(weekday: int, raw: bytes) -> list[HomePeriod]:
-    """Parse the half-hour marks of a day, which alternate home and away."""
+    """Parse up to three start and stop times, in half hours."""
     return [
-        HomePeriod(weekday, timedelta(minutes=30 * a), timedelta(minutes=30 * b))
+        HomePeriod(weekday, a * _HALF_HOUR, b * _HALF_HOUR)
         for a, b in zip(raw[::2], raw[1::2], strict=True)
         if a < b <= 48
     ]
+
+
+def encode_day(periods: Sequence[Period]) -> bytes:
+    """Encode the home periods of a day. Raises ValueError if they do not fit."""
+    if len(periods) > MAX_PERIODS:
+        raise ValueError(f"At most {MAX_PERIODS} periods per day")
+    marks: list[int] = []
+    for start, end in periods:
+        if start % _HALF_HOUR or end % _HALF_HOUR:
+            raise ValueError("Times must be on the hour or half hour")
+        marks += [start // _HALF_HOUR, end // _HALF_HOUR]
+        if marks[-2] >= marks[-1]:
+            raise ValueError("A period must end after it starts")
+    if marks != sorted(marks) or (marks and marks[-1] > 48):
+        raise ValueError("Periods must be in order and must not overlap")
+    return bytes(marks).ljust(_DAY_LENGTH, b"\0")
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,46 +381,96 @@ def parse_state(raw: Mapping[str, bytes], key: bytes) -> EcoState:
 
 # --- Changes -----------------------------------------------------------------
 
+SCHEDULE_UUIDS = (UUID_SCHEDULE_1, UUID_SCHEDULE_2, UUID_SCHEDULE_3)
+
 
 @dataclass(slots=True)
 class Changes:
     """Changes to write; unset fields are left alone on the device."""
 
     set_point: float | None = None
-    mode: ScheduleMode | None = None
-    flags: dict[ConfigBit, bool] | None = None
-    temperatures: dict[TemperatureSetting, float] | None = None
+    scheduled: bool | None = None
+    vacation: bool | None = None
+    # An empty tuple cancels the planned vacation.
+    vacation_dates: Vacation | tuple[()] | None = None
+    flags: dict[ConfigBit, bool] = field(default_factory=dict)
+    temperatures: dict[TemperatureSetting, float] = field(default_factory=dict)
+    home_temperature: float | None = None
+    away_temperature: float | None = None
+    days: dict[int, tuple[Period, ...]] = field(default_factory=dict)
+    name: str | None = None
     clock: tuple[datetime, timedelta] | None = None
 
     def __bool__(self) -> bool:
         """Whether there is anything to write."""
-        return (
-            self.set_point is not None
-            or self.mode is not None
-            or bool(self.flags)
-            or bool(self.temperatures)
-            or self.clock is not None
-        )
+        return self != Changes()
 
     def merge(self, newer: Changes) -> Changes:
         """Combine with newer changes, which win."""
+
+        def pick(attribute: str):  # noqa: ANN202
+            value = getattr(newer, attribute)
+            return getattr(self, attribute) if value is None else value
+
         return Changes(
-            newer.set_point if newer.set_point is not None else self.set_point,
-            newer.mode if newer.mode is not None else self.mode,
-            {**(self.flags or {}), **(newer.flags or {})},
-            {**(self.temperatures or {}), **(newer.temperatures or {})},
-            newer.clock or self.clock,
+            set_point=pick("set_point"),
+            scheduled=pick("scheduled"),
+            # Choosing a mode ends the vacation, so it replaces an older request.
+            vacation=newer.vacation
+            if newer.scheduled is not None
+            else pick("vacation"),
+            vacation_dates=pick("vacation_dates"),
+            flags=self.flags | newer.flags,
+            temperatures=self.temperatures | newer.temperatures,
+            home_temperature=pick("home_temperature"),
+            away_temperature=pick("away_temperature"),
+            days=self.days | newer.days,
+            name=pick("name"),
+            clock=pick("clock"),
+        )
+
+    @property
+    def touches_schedule(self) -> bool:
+        """Whether the schedule has to be read before writing."""
+        return (
+            self.home_temperature is not None
+            or self.away_temperature is not None
+            or bool(self.days)
         )
 
     def apply_to_settings(self, settings: Settings) -> Settings:
         """Return the settings with these changes applied."""
-        for bit, on in (self.flags or {}).items():
+        for bit, on in self.flags.items():
             settings = settings.with_flag(bit, on)
-        for which, value in (self.temperatures or {}).items():
+        for which, value in self.temperatures.items():
             settings = settings.with_temperature(which, value)
-        if self.mode is not None:
-            settings = settings.with_mode(self.mode)
+        if self.scheduled is not None:
+            if settings.on_vacation:
+                settings = settings.with_vacation(False)
+            settings = settings.with_scheduled(self.scheduled)
+        if self.vacation is not None:
+            settings = settings.with_vacation(self.vacation)
+        if self.vacation_dates is not None:
+            settings = settings.with_vacation_dates(self.vacation_dates or None)
         return settings
+
+    def apply(self, state: EcoState) -> EcoState:
+        """Return the state as it will be once these changes are written."""
+
+        def new(value, old):  # noqa: ANN001, ANN202
+            return old if value is None else value
+
+        schedule = [p for p in state.schedule if p.weekday not in self.days]
+        schedule += [HomePeriod(d, a, b) for d, ps in self.days.items() for a, b in ps]
+        return replace(
+            state,
+            settings=self.apply_to_settings(state.settings),
+            set_point=new(self.set_point, state.set_point),
+            home_temperature=new(self.home_temperature, state.home_temperature),
+            away_temperature=new(self.away_temperature, state.away_temperature),
+            name=new(self.name, state.name),
+            schedule=tuple(sorted(schedule, key=lambda p: (p.weekday, p.start))),
+        )
 
     def payloads(self, current: Mapping[str, bytes]) -> dict[str, bytes]:
         """Return the decrypted values to write, given the decrypted current ones."""
@@ -374,14 +478,47 @@ class Changes:
         settings = self.apply_to_settings(Settings(current[UUID_SETTINGS])).raw
         if settings != current[UUID_SETTINGS]:
             result[UUID_SETTINGS] = settings
+        if self.touches_schedule:
+            result |= self._schedule_payloads(current)
         if self.set_point is not None:
             result[UUID_TEMPERATURE] = (
                 bytes([encode_temperature(self.set_point)])
                 + current[UUID_TEMPERATURE][1:]
             )
+        if self.name is not None:
+            result[UUID_NAME] = encode_name(self.name)
         if self.clock is not None:
             now, offset = self.clock
             result[UUID_TIME] = struct.pack(
                 ">Ii", int(now.timestamp()), int(offset.total_seconds())
             )
         return result
+
+    def _schedule_payloads(self, current: Mapping[str, bytes]) -> dict[str, bytes]:
+        week = bytearray(b"".join(current[uuid] for uuid in SCHEDULE_UUIDS))
+        if self.home_temperature is not None:
+            week[0] = encode_temperature(self.home_temperature)
+        if self.away_temperature is not None:
+            week[1] = encode_temperature(self.away_temperature)
+        for day, periods in self.days.items():
+            start = 2 + day * _DAY_LENGTH
+            week[start : start + _DAY_LENGTH] = encode_day(periods)
+        result, position = {}, 0
+        for uuid in SCHEDULE_UUIDS:
+            length = ENCRYPTED_LENGTHS[uuid]
+            part = bytes(week[position : position + length])
+            position += length
+            if part != current[uuid]:
+                result[uuid] = part
+        return result
+
+
+MAX_NAME_BYTES = 15
+
+
+def encode_name(name: str) -> bytes:
+    """Encode a device name. Raises ValueError if it is too long."""
+    raw = name.encode()
+    if not raw or len(raw) > MAX_NAME_BYTES:
+        raise ValueError(f"The name must be 1 to {MAX_NAME_BYTES} bytes")
+    return raw.ljust(MAX_NAME_BYTES + 1, b"\0")
