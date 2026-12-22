@@ -1,17 +1,26 @@
 {
-  "domain": "danfoss",
+  "domain": "danfoss_eco",
   "name": "Danfoss Eco",
   "bluetooth": [
-    {
-      "local_name": "6;0:*;eTRV"
-    }
+    { "connectable": true, "local_name": "0;0:*;eTRV" },
+    { "connectable": true, "local_name": "1;0:*;eTRV" },
+    { "connectable": true, "local_name": "2;0:*;eTRV" },
+    { "connectable": true, "local_name": "3;0:*;eTRV" },
+    { "connectable": true, "local_name": "4;0:*;eTRV" },
+    { "connectable": true, "local_name": "5;0:*;eTRV" },
+    { "connectable": true, "local_name": "6;0:*;eTRV" },
+    { "connectable": true, "local_name": "7;0:*;eTRV" }
   ],
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@jonbng"],
   "config_flow": true,
-  "dependencies": ["bluetooth", "bluetooth_adapters"],
+  "connectivity": ["bluetooth"],
+  "dependencies": ["bluetooth_adapters"],
   "documentation": "https://github.com/jonbng/ha-danfoss-eco",
+  "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/jonbng/ha-danfoss-eco/issues",
-  "requirements": ["bleak-retry-connector==4.4.3", "xxtea==3.7.0"],
-  "version": "0.1.0"
+  "loggers": ["custom_components.danfoss_eco"],
+  "requirements": [],
+  "version": "0.2.0"
 }

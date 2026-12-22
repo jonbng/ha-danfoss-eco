@@ -1,0 +1,39 @@
+{
+  "entity": {
+    "calendar": {
+      "schedule": {
+        "default": "mdi:home-clock"
+      }
+    },
+    "switch": {
+      "child_lock": {
+        "default": "mdi:lock"
+      },
+      "adaptive_learning": {
+        "default": "mdi:brain"
+      },
+      "display_flip": {
+        "default": "mdi:rotate-3d-variant"
+      },
+      "slow_regulation": {
+        "default": "mdi:speedometer-slow"
+      },
+      "vertical_installation": {
+        "default": "mdi:arrow-up-down"
+      }
+    },
+    "button": {
+      "refresh": {
+        "default": "mdi:refresh"
+      },
+      "sync_clock": {
+        "default": "mdi:clock-check"
+      }
+    },
+    "sensor": {
+      "last_contact": {
+        "default": "mdi:bluetooth-connect"
+      }
+    }
+  }
+}

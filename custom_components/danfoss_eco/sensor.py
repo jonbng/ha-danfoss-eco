@@ -1,100 +1,113 @@
-"""Sensors for Danfoss Eco."""
+"""Sensors."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import override
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    CONF_REPORT_ROOM_TEMPERATURE,
-    DEFAULT_REPORT_ROOM_TEMPERATURE,
-    DOMAIN,
-    MANUFACTURER,
-    MODEL,
-)
-from .coordinator import EtrvCoordinator
+from .coordinator import EcoConfigEntry, EcoCoordinator
+from .entity import EcoEntity
+
+PARALLEL_UPDATES = 0
 
 
-@dataclass(frozen=True)
-class DanfossSensorDescription:
-    key: str
-    name: str
-    device_class: SensorDeviceClass | None = None
-    native_unit: str | None = None
+@dataclass(frozen=True, kw_only=True)
+class EcoSensorDescription(SensorEntityDescription):
+    """Describes a sensor."""
+
+    value: Callable[[EcoCoordinator], float | str | datetime | None]
 
 
-SENSORS: tuple[DanfossSensorDescription, ...] = (
-    DanfossSensorDescription(
+SENSORS = (
+    EcoSensorDescription(
+        key="room_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value=lambda c: c.data.room_temperature,
+    ),
+    EcoSensorDescription(
         key="battery",
-        name="Battery",
         device_class=SensorDeviceClass.BATTERY,
-        native_unit=PERCENTAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value=lambda c: c.data.battery,
     ),
-    DanfossSensorDescription(
-        key="name",
-        name="Reported Name",
+    EcoSensorDescription(
+        key="home_temperature",
+        translation_key="home_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value=lambda c: c.data.home_temperature,
     ),
-    DanfossSensorDescription(
-        key="last_update",
-        name="Last Update",
+    EcoSensorDescription(
+        key="away_temperature",
+        translation_key="away_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value=lambda c: c.data.away_temperature,
+    ),
+    EcoSensorDescription(
+        key="vacation_start",
+        translation_key="vacation_start",
         device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda c: c.data.settings.vacation_start,
     ),
-)
-
-ROOM_TEMPERATURE_SENSOR = DanfossSensorDescription(
-    key="room_temperature",
-    name="Room Temperature",
-    device_class=SensorDeviceClass.TEMPERATURE,
-    native_unit=UnitOfTemperature.CELSIUS,
+    EcoSensorDescription(
+        key="vacation_end",
+        translation_key="vacation_end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda c: c.data.settings.vacation_end,
+    ),
+    EcoSensorDescription(
+        key="last_contact",
+        translation_key="last_contact",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda c: c.last_contact,
+    ),
+    EcoSensorDescription(
+        key="name",
+        translation_key="device_name",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value=lambda c: c.data.name,
+    ),
 )
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant,
+    entry: EcoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    coordinator: EtrvCoordinator = hass.data[DOMAIN][entry.entry_id]
-    entities: list[DanfossEcoSensor] = [
-        DanfossEcoSensor(coordinator, entry, description) for description in SENSORS
-    ]
-    if entry.options.get(CONF_REPORT_ROOM_TEMPERATURE, DEFAULT_REPORT_ROOM_TEMPERATURE):
-        entities.append(DanfossEcoSensor(coordinator, entry, ROOM_TEMPERATURE_SENSOR))
-    async_add_entities(entities)
+    """Set up the sensors."""
+    async_add_entities(EcoSensor(entry.runtime_data, item) for item in SENSORS)
 
 
-class DanfossEcoSensor(CoordinatorEntity[EtrvCoordinator], SensorEntity):
-    """Representation of a Danfoss Eco sensor."""
+class EcoSensor(EcoEntity, SensorEntity):
+    """A value reported by the thermostat."""
 
-    def __init__(
-        self,
-        coordinator: EtrvCoordinator,
-        entry: ConfigEntry,
-        description: DanfossSensorDescription,
-    ) -> None:
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._entry = entry
-        self._attr_unique_id = f"{entry.unique_id}_{description.key}"
-        self._attr_name = f"{entry.title} {description.name}"
-        self._attr_device_class = description.device_class
-        self._attr_native_unit_of_measurement = description.native_unit
+    entity_description: EcoSensorDescription
 
     @property
-    def native_value(self) -> Any:
-        data = self.coordinator.data or {}
-        return data.get(self.entity_description.key)
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._entry.unique_id or self._entry.entry_id)},
-            name=self._entry.title,
-            manufacturer=MANUFACTURER,
-            model=MODEL,
-        )
+    @override
+    def native_value(self) -> float | str | datetime | None:
+        return self.entity_description.value(self.coordinator)

@@ -1,0 +1,22 @@
+[
+  {
+    "key": "f5b165224a58b791df6af1d8303e61cd",
+    "plain": "c4bb86c3d1c42710",
+    "cipher": "0647dd75aa4b0553"
+  },
+  {
+    "key": "3c344c4189eb2f1e7bd5d47e446fcec2",
+    "plain": "a3d811736110e5781bcccea6",
+    "cipher": "60d71bd479909b96d93bfd07"
+  },
+  {
+    "key": "96762e6116c6e9c92d99bf358c2e0718",
+    "plain": "822ce47ca8c74107e66cb0e4b2b3f4d5",
+    "cipher": "d9497e3bc489ccd1ac975ac7ee791a3a"
+  },
+  {
+    "key": "8d82ca6386d2c96e760e819b85c924c3",
+    "plain": "597164c4a6058a00581a22b22de50472433d2e44",
+    "cipher": "d4a1e64e5d38d7539f90b2bb6149f99da14fb979"
+  }
+]

@@ -1,3 +1,5 @@
+homeassistant>=2026.12
+pytest
 xxtea==3.7.0
-bleak>=0.20.0
-bleak-retry-connector>=4.4.3
+bleak
+bleak-retry-connector

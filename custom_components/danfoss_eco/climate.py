@@ -1,67 +1,113 @@
-"""Climate entity for Danfoss Eco."""
+"""Climate entity."""
 
 from __future__ import annotations
 
-from homeassistant.components.climate import ClimateEntity
-from homeassistant.components.climate.const import (
+from typing import Any, override
+
+from homeassistant.components.climate import (
+    PRESET_AWAY,
+    PRESET_NONE,
+    ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, MANUFACTURER, MAX_TEMP_C, MIN_TEMP_C, MODEL, TEMP_STEP
-from .coordinator import EtrvCoordinator
+from .coordinator import EcoConfigEntry, EcoCoordinator
+from .entity import EcoEntity
+from .protocol import Changes, ScheduleMode, TemperatureSetting
+
+PARALLEL_UPDATES = 0
+
+_HVAC_TO_MODE = {
+    HVACMode.HEAT: ScheduleMode.MANUAL,
+    HVACMode.AUTO: ScheduleMode.SCHEDULED,
+}
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities
+    hass: HomeAssistant,
+    entry: EcoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    coordinator: EtrvCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([DanfossEcoClimate(coordinator, entry)])
+    """Set up the thermostat."""
+    async_add_entities([EcoClimate(entry.runtime_data)])
 
 
-class DanfossEcoClimate(CoordinatorEntity[EtrvCoordinator], ClimateEntity):
-    """Representation of a Danfoss Eco thermostat."""
+class EcoClimate(EcoEntity, ClimateEntity):
+    """The thermostat. There is no off mode and no heating status to report."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_hvac_modes = [HVACMode.HEAT]
-    _attr_hvac_mode = HVACMode.HEAT
-    _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
-    _attr_min_temp = MIN_TEMP_C
-    _attr_max_temp = MAX_TEMP_C
-    _attr_target_temperature_step = TEMP_STEP
+    _attr_name = None
+    _attr_hvac_modes = list(_HVAC_TO_MODE)
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_precision = PRECISION_HALVES
+    _attr_preset_modes = [PRESET_NONE, PRESET_AWAY]
+    _attr_supported_features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
+    )
+    _attr_target_temperature_step = 0.5
 
-    def __init__(self, coordinator: EtrvCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: EcoCoordinator) -> None:
+        """Initialize the entity."""
         super().__init__(coordinator)
-        self._entry = entry
-        self._attr_unique_id = entry.unique_id
-        self._attr_name = entry.title
+        self._mode_before_away = ScheduleMode.MANUAL
 
     @property
-    def current_temperature(self) -> float | None:
-        data = self.coordinator.data or {}
-        return data.get("room_temperature")
+    @override
+    def native_current_temperature(self) -> float:
+        return self.state_data.room_temperature
 
     @property
-    def target_temperature(self) -> float | None:
-        data = self.coordinator.data or {}
-        return data.get("set_point_temperature")
+    @override
+    def native_target_temperature(self) -> float:
+        return self.state_data.set_point
 
     @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._entry.unique_id or self._entry.entry_id)},
-            name=self._entry.title,
-            manufacturer=MANUFACTURER,
-            model=MODEL,
-        )
+    @override
+    def min_temp(self) -> float:
+        return self.state_data.settings.temperature(TemperatureSetting.MINIMUM)
 
-    async def async_set_temperature(self, **kwargs) -> None:
-        temperature = kwargs.get(ATTR_TEMPERATURE)
-        if temperature is None:
-            return
-        await self.coordinator.async_set_temperature(temperature)
+    @property
+    @override
+    def max_temp(self) -> float:
+        return self.state_data.settings.temperature(TemperatureSetting.MAXIMUM)
+
+    @property
+    @override
+    def hvac_mode(self) -> HVACMode:
+        if self.state_data.settings.mode in (
+            ScheduleMode.SCHEDULED,
+            ScheduleMode.VACATION,
+        ):
+            return HVACMode.AUTO
+        return HVACMode.HEAT
+
+    @property
+    @override
+    def preset_mode(self) -> str:
+        if self.state_data.settings.mode is ScheduleMode.VACATION:
+            return PRESET_AWAY
+        return PRESET_NONE
+
+    @override
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        changes = Changes(set_point=kwargs.get(ATTR_TEMPERATURE))
+        if (hvac_mode := kwargs.get("hvac_mode")) is not None:
+            changes.mode = _HVAC_TO_MODE[hvac_mode]
+        self.coordinator.async_change(changes)
+
+    @override
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        self.coordinator.async_change(Changes(mode=_HVAC_TO_MODE[hvac_mode]))
+
+    @override
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        current = self.state_data.settings.mode
+        if preset_mode == PRESET_AWAY:
+            if current in (ScheduleMode.MANUAL, ScheduleMode.SCHEDULED):
+                self._mode_before_away = current
+            self.coordinator.async_change(Changes(mode=ScheduleMode.VACATION))
+        elif current is ScheduleMode.VACATION:
+            self.coordinator.async_change(Changes(mode=self._mode_before_away))

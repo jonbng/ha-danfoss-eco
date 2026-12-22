@@ -1,52 +1,34 @@
-## Danfoss Eco Home Assistant Integration
+# Danfoss Eco for Home Assistant
 
-This folder contains a custom Home Assistant integration for Danfoss Eco (eTRV) thermostats.
-It connects over BLE, performs the legacy key exchange flow, and exposes a climate entity plus sensors.
+Control Danfoss Eco (eTRV) radiator thermostats over Bluetooth. No add-on, MQTT or cloud.
+Needs Home Assistant 2026.12 or newer.
 
-### Credits
-Original inspiration and protocol reference from [Keton](https://github.com/keton/etrv2mqtt) and [AdamStrojek](https://github.com/AdamStrojek/libetrv).
+## What you get
 
-### Features
-- Bluetooth discovery and guided setup flow
-- Key retrieval during pairing (single flow)
-- Climate entity with setpoint control
-- Battery, reported name, last update, and optional room temperature sensors
-- Debounced setpoint writes
+- **Climate**: target temperature, room temperature, manual (heat) and schedule (auto), and an away preset for vacation mode
+- **Calendar**: the thermostat's weekly home schedule, read-only
+- **Settings**: temperature limits, frost protection, vacation temperature, child lock, adaptive learning, display flip
+- **Status**: battery, valve and clock problems, last contact
 
-### Install (custom integration)
-1. Copy `custom_components/danfoss_eco` into your Home Assistant `custom_components/` directory.
-2. Restart Home Assistant.
-3. Go to **Settings → Devices & Services → Add Integration** and search for **Danfoss Eco**.
-4. Follow the setup flow, and press/hold the thermostat button when prompted.
+The thermostat does not report whether it is heating, so that is not shown.
 
-### Important: Connection Timing
+## Install
 
-The Danfoss Eco eTRV has **unusually slow BLE communication**:
+1. Copy `custom_components/danfoss_eco` into your `custom_components` folder and restart Home Assistant.
+2. Close the Danfoss app. The thermostat accepts one connection at a time.
+3. Thermostats in range show up under **Settings → Devices & services**. Choose **Add**, then pair with the
+   button, or enter a secret key you already have.
 
-- **Initial connection**: ~27 seconds
-- **GATT service discovery**: ~30 seconds  
-- **Total time per operation**: Up to 60-90 seconds
+## Good to know
 
-This is normal behavior for this device. The integration uses a 90-second connection timeout to accommodate this.
+- **It is slow to answer, by design.** The thermostat sleeps and can go more than a minute between
+  Bluetooth announcements. Changes show in Home Assistant at once and usually reach the thermostat within a minute.
+- **It is read every 30 minutes.** You can change this in the options. Reading more often uses more battery.
+- **A red light that stays on** means the thermostat is stuck in a Bluetooth connection. Resetting the
+  Bluetooth adapter frees it.
 
-#### ESPHome Bluetooth Proxy Limitation
+## Credits
 
-**ESPHome Bluetooth proxies have a hardcoded 30-second timeout** for GATT operations, which is often insufficient for the Danfoss Eco. If you see errors like:
-
-```
-Timeout waiting for BluetoothGATTReadResponse after 30.0s
-```
-
-If you run into this, update your Home Assistant / ESPHome components to current versions, or use direct Bluetooth.
-
-**Alternative: Use direct Bluetooth** instead of an ESPHome proxy:
-
-1. Ensure your Home Assistant host has a working Bluetooth adapter
-2. In Home Assistant, go to **Settings → Devices & Services → Bluetooth**
-3. Make sure the device connects via the local adapter, not a proxy
-
-### Notes
-- The device must be in pairing mode to retrieve the secret key (press and hold the timer button until the display shows the pairing icon).
-- Reads are unlocked by writing the PIN (default `0000`) to the device before polling.
-- BLE access depends on your Home Assistant host Bluetooth setup.
-- Due to the slow connection times, frequent polling is not recommended. The default poll interval is 1 hour.
+Protocol knowledge from [libetrv](https://github.com/AdamStrojek/libetrv),
+[etrv2mqtt](https://github.com/keton/etrv2mqtt),
+[esphome-danfoss-eco](https://github.com/dmitry-cherkas/esphome-danfoss-eco) and Eco2.

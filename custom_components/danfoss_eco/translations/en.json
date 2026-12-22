@@ -1,31 +1,62 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
-        "title": "Danfoss Eco setup",
-        "description": "Select a thermostat that is nearby. {scan_hint}",
+        "title": "Choose a thermostat",
+        "description": "The thermostat with the strongest signal is listed first.",
         "data": {
-          "address": "MAC address"
+          "address": "Thermostat"
+        }
+      },
+      "method": {
+        "title": "Connect to the thermostat",
+        "description": "Setting up {address}. Close the Danfoss app first: the thermostat accepts one connection at a time.",
+        "menu_options": {
+          "pair": "Pair with the button on the thermostat",
+          "key": "Enter a secret key I already have"
         }
       },
       "pair": {
-        "title": "Pair device",
-        "description": "Short press the clock icon once to enter pairing mode, then click Submit to retrieve the secret key. If you set a PIN in the app, enter it below. The connection can take 60–90 seconds; this is normal.",
+        "title": "Pair the thermostat",
+        "description": "Select Submit, then short-press the button on the thermostat once.",
         "data": {
-          "pin": "[%key:common::config_flow::data::pin%]"
+          "pin": "PIN"
+        },
+        "data_description": {
+          "pin": "Leave at 0 unless you set a PIN in the Danfoss app."
+        }
+      },
+      "key": {
+        "title": "Enter the secret key",
+        "data": {
+          "secret_key": "Secret key",
+          "pin": "PIN"
+        },
+        "data_description": {
+          "secret_key": "32 characters, 0-9 and a-f.",
+          "pin": "Leave at 0 unless you set a PIN in the Danfoss app."
         }
       }
     },
+    "progress": {
+      "pairing": "Short-press the button on the thermostat now. Connecting can take a few minutes.",
+      "checking": "Connecting to the thermostat. This can take a few minutes."
+    },
     "error": {
-      "no_devices": "No Danfoss Eco devices found.",
-      "pairing_failed": "Failed to retrieve the secret key. Ensure the device is in pairing mode and try again.",
-      "not_etrv": "Discovered device is not a Danfoss Eco thermostat.",
-      "timeout_connect": "Connection timed out. Ensure the device is in pairing mode and within range, then try again.",
-      "cannot_connect": "Could not connect to the device. Ensure the device is in pairing mode and try again."
+      "not_pairing": "The thermostat did not enter pairing mode. Try again and press the button once after selecting Submit.",
+      "cannot_connect": "Could not connect. Move closer, check the batteries and close the Danfoss app, then try again.",
+      "wrong_key": "The secret key does not match this thermostat.",
+      "refused": "The thermostat refused to share its data. Check the PIN.",
+      "invalid_key": "The key must be 32 characters, using only 0-9 and a-f.",
+      "unknown": "Unexpected error. See the log for details."
     },
     "abort": {
-      "already_configured": "Device is already configured.",
-      "already_in_progress": "Configuration is already in progress. If a previous setup failed, restart Home Assistant and try again."
+      "already_configured": "This thermostat is already set up.",
+      "already_in_progress": "This thermostat is already being set up.",
+      "no_devices_found": "No new Danfoss Eco found. They only announce themselves now and then: press the button on the thermostat and try again in a minute.",
+      "reauth_successful": "The thermostat is connected again.",
+      "reconfigure_successful": "The thermostat was updated."
     }
   },
   "options": {
@@ -33,13 +64,94 @@
       "init": {
         "title": "Danfoss Eco options",
         "data": {
-          "poll_interval": "Polling interval (seconds)",
-          "stay_connected": "Stay connected between polls",
-          "report_room_temperature": "Report room temperature sensor",
-          "setpoint_debounce": "Setpoint debounce (seconds)",
-          "pin": "PIN (default 0000)",
-          "secret_key": "Secret key"
+          "poll_interval": "Read the thermostat every"
+        },
+        "data_description": {
+          "poll_interval": "Reading more often uses more battery. Changes you make in Home Assistant are always sent right away."
         }
+      }
+    }
+  },
+  "issues": {
+    "unreachable": {
+      "title": "{name} has gone silent",
+      "description": "Home Assistant has not heard from {name} for more than 10 minutes and could not connect to it.\n\nCheck that the batteries are good, that the thermostat is in range and that the Danfoss app is closed.\n\nIf the light on the thermostat stays red, it is stuck in a Bluetooth connection. Turning the Bluetooth adapter off and on, for example by unplugging it, frees it."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "valve_problem": {
+        "name": "Valve does not close"
+      },
+      "clock_problem": {
+        "name": "Clock not set"
+      },
+      "valve_installed": {
+        "name": "Valve installed"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh"
+      },
+      "sync_clock": {
+        "name": "Set clock"
+      }
+    },
+    "calendar": {
+      "schedule": {
+        "name": "Home schedule"
+      }
+    },
+    "number": {
+      "minimum_temperature": {
+        "name": "Minimum temperature"
+      },
+      "maximum_temperature": {
+        "name": "Maximum temperature"
+      },
+      "frost_protection_temperature": {
+        "name": "Frost protection temperature"
+      },
+      "vacation_temperature": {
+        "name": "Vacation temperature"
+      }
+    },
+    "sensor": {
+      "home_temperature": {
+        "name": "Scheduled home temperature"
+      },
+      "away_temperature": {
+        "name": "Scheduled away temperature"
+      },
+      "vacation_start": {
+        "name": "Vacation start"
+      },
+      "vacation_end": {
+        "name": "Vacation end"
+      },
+      "last_contact": {
+        "name": "Last contact"
+      },
+      "device_name": {
+        "name": "Name on thermostat"
+      }
+    },
+    "switch": {
+      "child_lock": {
+        "name": "Child lock"
+      },
+      "adaptive_learning": {
+        "name": "Adaptive learning"
+      },
+      "display_flip": {
+        "name": "Flip display"
+      },
+      "vertical_installation": {
+        "name": "Vertical installation"
+      },
+      "slow_regulation": {
+        "name": "Slow regulation"
       }
     }
   }
