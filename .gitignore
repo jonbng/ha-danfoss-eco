@@ -1,5 +1,8 @@
-scripts/trace_runs/*
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
 .venv/
+
+# Bluetooth captures contain the thermostat's secret key.
+scripts/trace_runs/

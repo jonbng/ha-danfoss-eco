@@ -22,5 +22,5 @@
   "issue_tracker": "https://github.com/jonbng/ha-danfoss-eco/issues",
   "loggers": ["custom_components.danfoss_eco"],
   "requirements": [],
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

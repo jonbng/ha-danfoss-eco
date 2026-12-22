@@ -1,5 +1,0 @@
-homeassistant>=2026.12
-pytest
-xxtea==3.7.0
-bleak
-bleak-retry-connector

@@ -41,7 +41,8 @@
     },
     "progress": {
       "pairing": "Tryk kort på knappen på termostaten nu. Det kan tage et par minutter at forbinde.",
-      "checking": "Forbinder til termostaten. Det kan tage et par minutter."
+      "checking": "Forbinder til termostaten. Det kan tage et par minutter.",
+      "search": "Leder efter termostater. Tryk kort på knappen på din for at blive fundet hurtigere."
     },
     "error": {
       "not_pairing": "Termostaten gik ikke i parringstilstand. Prøv igen, og tryk på knappen én gang, når du har valgt Send.",
@@ -55,7 +56,7 @@
     "abort": {
       "already_configured": "Termostaten er allerede sat op.",
       "already_in_progress": "Termostaten er allerede ved at blive sat op.",
-      "no_devices_found": "Ingen nye Danfoss Eco fundet. De giver sig kun til kende en gang imellem: tryk på knappen på termostaten, og prøv igen om et minut.",
+      "no_devices_found": "Ingen nye Danfoss Eco fundet. Gå tættere på eller tjek batterierne, tryk på knappen på termostaten, og prøv igen.",
       "reauth_successful": "Termostaten er forbundet igen.",
       "reconfigure_successful": "Termostaten er opdateret."
     }

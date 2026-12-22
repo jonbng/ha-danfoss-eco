@@ -59,6 +59,7 @@ from .protocol import (
 _LOGGER = logging.getLogger(__name__)
 
 PAIRING_WAIT_SECONDS = 180
+SEARCH_SECONDS = 90
 
 _PIN = vol.All(vol.Coerce(int), vol.Range(min=0, max=9999))
 
@@ -116,8 +117,19 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
             return await self.async_step_method()
 
+        found = self._async_found()
+        if not found:
+            return await self.async_step_search()
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema({vol.Required(CONF_ADDRESS): vol.In(found)}),
+        )
+
+    @callback
+    def _async_found(self) -> dict[str, str]:
+        """Return the thermostats that are not set up yet, the nearest first."""
         configured = self._async_current_ids(include_ignore=False)
-        found = {
+        return {
             info.address: f"{info.address} ({info.rssi} dBm)"
             for info in sorted(
                 bluetooth.async_discovered_service_info(self.hass, connectable=True),
@@ -126,11 +138,37 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if is_eco_name(info.name) and info.address not in configured
         }
-        if not found:
-            return self.async_abort(reason="no_devices_found")
-        return self.async_show_form(
-            step_id="user",
-            data_schema=vol.Schema({vol.Required(CONF_ADDRESS): vol.In(found)}),
+
+    async def async_step_search(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Wait for a thermostat, they only announce themselves now and then."""
+        if self._task is None:
+            self._task = self.hass.async_create_task(self._async_search())
+        if not self._task.done():
+            return self.async_show_progress(
+                step_id="search", progress_action="search", progress_task=self._task
+            )
+        task, self._task = self._task, None
+        found = task.exception() is None
+        return self.async_show_progress_done(
+            next_step_id="user" if found else "not_found"
+        )
+
+    async def async_step_not_found(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Give up searching."""
+        return self.async_abort(reason="no_devices_found")
+
+    async def _async_search(self) -> None:
+        configured = self._async_current_ids(include_ignore=False)
+        await bluetooth.async_process_advertisements(
+            self.hass,
+            lambda info: is_eco_name(info.name) and info.address not in configured,
+            {"connectable": True},
+            BluetoothScanningMode.ACTIVE,
+            SEARCH_SECONDS,
         )
 
     @override
@@ -181,9 +219,13 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
             self._key = None
             return await self.async_step_pairing()
         errors, self._errors = self._errors, {}
+        schema = self._pin_schema()
+        if not errors and not schema:
+            # Nothing to ask, go straight to pressing the button.
+            return await self.async_step_pairing()
         return self.async_show_form(
             step_id="pair",
-            data_schema=vol.Schema(self._pin_schema()),
+            data_schema=vol.Schema(schema),
             errors=errors,
         )
 

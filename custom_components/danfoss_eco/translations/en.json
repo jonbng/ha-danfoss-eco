@@ -41,7 +41,8 @@
     },
     "progress": {
       "pairing": "Short-press the button on the thermostat now. Connecting can take a few minutes.",
-      "checking": "Connecting to the thermostat. This can take a few minutes."
+      "checking": "Connecting to the thermostat. This can take a few minutes.",
+      "search": "Looking for thermostats. Short-press the button on yours to be found faster."
     },
     "error": {
       "not_pairing": "The thermostat did not enter pairing mode. Try again and press the button once after selecting Submit.",
@@ -55,7 +56,7 @@
     "abort": {
       "already_configured": "This thermostat is already set up.",
       "already_in_progress": "This thermostat is already being set up.",
-      "no_devices_found": "No new Danfoss Eco found. They only announce themselves now and then: press the button on the thermostat and try again in a minute.",
+      "no_devices_found": "No new Danfoss Eco found. Move closer or check the batteries, press the button on the thermostat and try again.",
       "reauth_successful": "The thermostat is connected again.",
       "reconfigure_successful": "The thermostat was updated."
     }
