@@ -52,7 +52,7 @@ instead of pairing.
 |---|---|
 | Temperature, manual and schedule mode | Climate entity: **heat** and **auto** |
 | Vacation | **Vacation** preset to start now, actions to plan or cancel |
-| Pause | **Pause** preset |
+| Pause | **Pause** preset, holds the lowest temperature until you end it |
 | Weekly schedule | Calendar to see it, action to change it |
 | Home, away and vacation temperature | Numbers |
 | Lowest, highest and frost protection temperature | Numbers |
