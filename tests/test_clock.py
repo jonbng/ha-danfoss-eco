@@ -33,6 +33,7 @@ def test_clock(now, automatic, clock_error, offset, expected) -> None:
     state = SimpleNamespace(
         clock=None if clock_error is None else now - clock_error,
         utc_offset=offset,
+        has_error=lambda bit: False,
         settings=SimpleNamespace(
             flag=lambda bit: bit is ConfigBit.DAYLIGHT_SAVING and automatic
         ),
@@ -47,3 +48,21 @@ def test_clock(now, automatic, clock_error, offset, expected) -> None:
     else:
         coordinator.async_change.assert_called_once()
         assert coordinator.async_change.call_args.args[0].clock == (local, expected)
+
+
+def test_clock_error_is_cleared_even_if_the_clock_is_right() -> None:
+    """The error stays after the clock is set, and blocks schedule mode."""
+    zone = ZoneInfo("Europe/Copenhagen")
+    dt_util.set_default_time_zone(zone)
+    coordinator = Mock(_clock_set=None)
+    state = SimpleNamespace(
+        clock=WINTER,
+        utc_offset=HOUR,
+        has_error=lambda bit: True,
+        settings=SimpleNamespace(flag=lambda bit: True),
+    )
+    with patch.object(dt_util, "now", return_value=WINTER.astimezone(zone)):
+        EcoCoordinator._check_clock(coordinator, state)
+    changes = coordinator.async_change.call_args.args[0]
+    assert changes.clear_clock_error
+    assert changes.clock is not None

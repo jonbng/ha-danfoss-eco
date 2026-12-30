@@ -44,6 +44,17 @@
       "device_name": {
         "default": "mdi:tag"
       }
+    },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "pause": "mdi:pause"
+            }
+          }
+        }
+      }
     }
   },
   "services": {

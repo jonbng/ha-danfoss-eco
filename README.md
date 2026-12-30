@@ -28,6 +28,10 @@
 
 Or copy `custom_components/danfoss_eco` into your own `custom_components` folder and restart.
 
+> [!NOTE]
+> [Clap404/ha-danfoss-eco](https://github.com/Clap404/ha-danfoss-eco) is another integration for the same thermostats,
+> and the one listed in HACS. Both use the name `danfoss_eco`, so you can only install one of them.
+
 **You need** Home Assistant 2026.12 or newer, and a Bluetooth adapter within a few meters of the thermostat.
 
 ## Set up
@@ -48,6 +52,7 @@ instead of pairing.
 |---|---|
 | Temperature, manual and schedule mode | Climate entity: **heat** and **auto** |
 | Vacation | **Vacation** preset to start now, actions to plan or cancel |
+| Pause | **Pause** preset |
 | Weekly schedule | Calendar to see it, action to change it |
 | Home, away and vacation temperature | Numbers |
 | Lowest, highest and frost protection temperature | Numbers |
@@ -60,8 +65,8 @@ instead of pairing.
 
 Rarely needed entities are disabled at first. You can enable them on the device page.
 
-The thermostat does not share whether it is heating, whether it detected an open window, or its pause mode, so you
-will not find those. Changing the PIN and updating the firmware are left to the Danfoss app.
+The thermostat does not share whether it is heating or whether it detected an open window, so you will not find
+those. Changing the PIN and updating the firmware are left to the Danfoss app.
 
 ### Actions
 
@@ -96,6 +101,8 @@ data:
 
 - **Changes take a moment to arrive.** The thermostat sleeps most of the time. Home Assistant shows your change
   at once, and it usually reaches the thermostat within a minute. More changes right after go through in seconds.
+- **The target temperature follows the schedule.** It changes in Home Assistant when a period starts or ends,
+  without connecting to the thermostat.
 - **Values are read every 2 hours.** Danfoss advises about 10 connections a day, as more shortens the battery
   life. You can change this in the options, or read now with the `homeassistant.update_entity` action.
 
@@ -149,6 +156,7 @@ and what these projects found out before:
 [etrv2mqtt](https://github.com/keton/etrv2mqtt),
 [esphome-danfoss-eco](https://github.com/dmitry-cherkas/esphome-danfoss-eco),
 [Eco2](https://github.com/olefriis/Eco2) and
-[danfoss-eco-ha](https://github.com/deltasystems-pl/danfoss-eco-ha) with its forks.
+[danfoss-eco-ha](https://github.com/deltasystems-pl/danfoss-eco-ha) with its forks, and
+[ha-danfoss-eco](https://github.com/Clap404/ha-danfoss-eco) by Clap404 for pause mode and the clock error.
 
 This project is not affiliated with Danfoss. Danfoss and Danfoss Eco are trademarks of Danfoss A/S.

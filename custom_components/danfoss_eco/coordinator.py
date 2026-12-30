@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta
 import logging
 from typing import override
@@ -13,7 +14,7 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_point_in_time
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -104,6 +105,7 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
         self._writing = Changes()
         self._write_running = False
         self._cancel_timer: CALLBACK_TYPE | None = None
+        self._cancel_schedule: CALLBACK_TYPE | None = None
         self._failures = 0
         self._clock_set: datetime | None = None
         self._issue_id = f"unreachable_{self.address}"
@@ -112,6 +114,7 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
         """Load the saved state, or wait for the thermostat if there is none."""
         entry = self.config_entry
         entry.async_on_unload(self._cancel_write_timer)
+        entry.async_on_unload(self._cancel_schedule_timer)
         entry.async_on_unload(
             lambda: ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
         )
@@ -125,6 +128,7 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
         if self._confirmed is None:
             await self.async_config_entry_first_refresh()
             return
+        self._follow_schedule()
         self.async_set_updated_data(self._confirmed)
         entry.async_create_background_task(
             self.hass, self.async_refresh(), f"{DOMAIN} first refresh {self.address}"
@@ -166,8 +170,10 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
         offset = now.utcoffset() or timedelta()
         if state.settings.flag(ConfigBit.DAYLIGHT_SAVING):
             offset -= now.dst() or timedelta()
+        lost = state.has_error(ErrorBit.INVALID_TIME)
         if (
-            state.clock is not None
+            not lost
+            and state.clock is not None
             and abs((now - state.clock).total_seconds()) <= MAX_CLOCK_DRIFT_SECONDS
             and state.utc_offset == offset
         ):
@@ -176,7 +182,7 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
             return
         _LOGGER.debug("%s: setting the clock, it was %s", self.name, state.clock)
         self._clock_set = now
-        self.async_change(Changes(clock=(now, offset)))
+        self.async_change(Changes(clock=(now, offset), clear_clock_error=lost))
 
     @property
     def battery_low(self) -> bool:
@@ -245,10 +251,45 @@ class EcoCoordinator(DataUpdateCoordinator[EcoState]):
     def _with_pending(self, state: EcoState) -> EcoState:
         return self._writing.merge(self._queued).apply(state)
 
+    # --- Schedule ---
+
+    @callback
+    def _cancel_schedule_timer(self) -> None:
+        if self._cancel_schedule:
+            self._cancel_schedule()
+            self._cancel_schedule = None
+
+    @callback
+    def _follow_schedule(self) -> None:
+        """Wait for the thermostat to change the temperature by itself.
+
+        That happens at known times, so there is no need to connect to see it.
+        """
+        self._cancel_schedule_timer()
+        state = self._confirmed
+        if state is None or not state.follows_schedule:
+            return
+        if change := state.next_schedule_change(dt_util.now()):
+            self._cancel_schedule = async_track_point_in_time(
+                self.hass, self._schedule_changed, change
+            )
+
+    @callback
+    def _schedule_changed(self, now: datetime) -> None:
+        self._cancel_schedule = None
+        if self._confirmed is None:
+            return
+        temperature = self._confirmed.scheduled_temperature(dt_util.as_local(now))
+        self._confirmed = replace(self._confirmed, set_point=temperature)
+        self.data = self._with_pending(self._confirmed)
+        self.async_update_listeners()
+        self._follow_schedule()
+
     # --- Health ---
 
     async def _on_success(self, state: EcoState, raw: dict[str, bytes]) -> None:
         self._confirmed = state
+        self._follow_schedule()
         self._failures = 0
         self.update_interval = self._poll_interval
         self.last_contact = dt_util.utcnow()

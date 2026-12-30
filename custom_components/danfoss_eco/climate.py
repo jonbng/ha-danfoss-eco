@@ -27,6 +27,8 @@ from .protocol import Changes, Period, TemperatureSetting, encode_day
 
 PARALLEL_UPDATES = 0
 
+PRESET_PAUSE = "pause"
+
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -55,7 +57,7 @@ class EcoClimate(EcoEntity, ClimateEntity):
     _attr_hvac_modes = [HVACMode.HEAT, HVACMode.AUTO]
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_precision = PRECISION_HALVES
-    _attr_preset_modes = [PRESET_NONE, PRESET_AWAY]
+    _attr_preset_modes = [PRESET_NONE, PRESET_AWAY, PRESET_PAUSE]
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
     )
@@ -89,7 +91,10 @@ class EcoClimate(EcoEntity, ClimateEntity):
     @property
     @override
     def preset_mode(self) -> str:
-        return PRESET_AWAY if self.state_data.settings.on_vacation else PRESET_NONE
+        settings = self.state_data.settings
+        if settings.on_vacation:
+            return PRESET_AWAY
+        return PRESET_PAUSE if settings.paused else PRESET_NONE
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -104,7 +109,13 @@ class EcoClimate(EcoEntity, ClimateEntity):
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        self.coordinator.async_change(Changes(vacation=preset_mode == PRESET_AWAY))
+        if preset_mode == PRESET_AWAY:
+            changes = Changes(vacation=True)
+        elif preset_mode == PRESET_PAUSE:
+            changes = Changes(pause=True)
+        else:
+            changes = Changes(vacation=False, pause=False)
+        self.coordinator.async_change(changes)
 
     # --- Actions ---
 

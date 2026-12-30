@@ -175,7 +175,8 @@
         "state_attributes": {
           "preset_mode": {
             "state": {
-              "away": "Vacation"
+              "away": "Vacation",
+              "pause": "Pause"
             }
           }
         }

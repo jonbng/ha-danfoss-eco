@@ -14,6 +14,7 @@ for a moment, so that further changes do not have to wait for the thermostat aga
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 import logging
 from typing import TYPE_CHECKING, Any
@@ -31,6 +32,7 @@ from .protocol import (
     SCHEDULE_UUIDS,
     STATE_UUIDS,
     UUID_BATTERY,
+    UUID_ERRORS,
     UUID_PIN,
     UUID_SECRET_KEY,
     UUID_SETTINGS,
@@ -57,7 +59,9 @@ RETRY_DELAY = 3.0
 GATT_TIMEOUT = 30.0
 # Right after a restart nothing was heard yet, and announcements can be far apart.
 SEEN_TIMEOUT = 300
-_CONNECT_LOCK: HassKey[asyncio.Lock] = HassKey("danfoss_eco_connect_lock")
+_CONNECT_LOCKS: HassKey[defaultdict[str, asyncio.Lock]] = HassKey(
+    "danfoss_eco_connect_locks"
+)
 # Being connected costs battery, so only bridge the time between two taps.
 LINGER_SECONDS = 10.0
 
@@ -122,6 +126,7 @@ class EcoClient:
                     UUID_SETTINGS,
                     UUID_TEMPERATURE,
                     *(SCHEDULE_UUIDS if changes.touches_schedule else ()),
+                    *((UUID_ERRORS,) if changes.clear_clock_error else ()),
                 )
             }
             for uuid, payload in changes.payloads(current).items():
@@ -261,9 +266,11 @@ class EcoClient:
         )
         if device is None:
             raise EcoNotSeenError("Not heard by any Bluetooth adapter or proxy")
-        # Adapters and proxies connect to one device at a time. Thermostats that
+        # An adapter or proxy connects to one device at a time. Thermostats that
         # were polled together would otherwise use up each other's time.
-        async with self._hass.data.setdefault(_CONNECT_LOCK, asyncio.Lock()):
+        locks = self._hass.data.setdefault(_CONNECT_LOCKS, defaultdict(asyncio.Lock))
+        seen = bluetooth.async_last_service_info(self._hass, self._address, True)
+        async with locks[seen.source if seen else ""]:
             return await establish_connection(
                 _patient_client_class(), device, self._address, max_attempts=1
             )

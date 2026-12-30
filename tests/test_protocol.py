@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -254,3 +255,67 @@ def test_translations_match() -> None:
         for language in ("en", "da")
     )
     assert keys(english) == keys(danish)
+
+
+def test_clock_error_is_cleared_before_the_schedule_starts() -> None:
+    raw = make_raw(ERRORS=bytes([0x22, 0, 0, 0, 0, 0, 0, 0]))  # clock and battery
+    now = datetime(2026, 12, 22, 12, tzinfo=UTC)
+    changes = Changes(
+        clock=(now, timedelta(hours=1)), clear_clock_error=True, scheduled=True
+    )
+    written = changes.payloads(decrypted(raw))
+    assert list(written) == [p.UUID_TIME, p.UUID_ERRORS, p.UUID_SETTINGS]
+    # Real problems stay visible.
+    assert written[p.UUID_ERRORS] == bytes([0x20, 0, 0, 0, 0, 0, 0, 0])
+    state = changes.apply(p.parse_state(raw, KEY))
+    assert not state.has_error(p.ErrorBit.INVALID_TIME)
+    assert state.has_error(p.ErrorBit.LOW_BATTERY)
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_pause_and_vacation_replace_each_other(
+    raw: dict[str, bytes], scheduled: bool
+) -> None:
+    before = p.parse_state(raw, KEY).settings.with_scheduled(scheduled)
+    paused = Changes(pause=True).apply_to_settings(before)
+    assert paused.raw[4] == 4 + scheduled
+    away = Changes(vacation=True).apply_to_settings(paused)
+    assert away.raw[4] == 2 + scheduled
+    assert Changes(pause=True).apply_to_settings(away) == paused
+    for settings in (paused, away):
+        ended = Changes(vacation=False, pause=False).apply_to_settings(settings)
+        assert ended == before
+    # The same when both were chosen before anything was written.
+    merged = Changes(vacation=True).merge(Changes(pause=True))
+    assert merged.apply_to_settings(before) == paused
+    merged = Changes(pause=True).merge(Changes(vacation=True))
+    assert merged.apply_to_settings(before) == away
+
+
+def test_following_the_schedule(raw: dict[str, bytes]) -> None:
+    zone = ZoneInfo("Europe/Copenhagen")
+    state = Changes(scheduled=True).apply(p.parse_state(raw, KEY))
+    assert state.follows_schedule
+    for changes in (Changes(pause=True), Changes(vacation=True)):
+        assert not changes.apply(state).follows_schedule
+
+    def at(day: int, hour: int, minute: int = 0) -> datetime:
+        return datetime(2026, 12, day, hour, minute, tzinfo=zone)
+
+    # December 21 is a Monday. Home is 6-8 and 16-22:30, weekends 6-22:30.
+    assert state.scheduled_temperature(at(21, 7, 59)) == 21
+    assert state.scheduled_temperature(at(21, 8)) == 17
+    assert state.scheduled_temperature(at(26, 12)) == 21
+    assert state.next_schedule_change(at(21, 7)) == at(21, 8)
+    assert state.next_schedule_change(at(21, 8)) == at(21, 16)
+    assert state.next_schedule_change(at(25, 23)) == at(26, 6)
+    empty = Changes(days={day: () for day in range(7)}).apply(state)
+    assert empty.next_schedule_change(at(21, 7)) is None
+
+
+def test_schedule_change_across_summer_time() -> None:
+    zone = ZoneInfo("Europe/Copenhagen")
+    state = p.parse_state(make_raw(), KEY)
+    change = state.next_schedule_change(datetime(2027, 3, 27, 23, tzinfo=zone))
+    assert change == datetime(2027, 3, 28, 6, tzinfo=zone)
+    assert change.utcoffset() == timedelta(hours=2)

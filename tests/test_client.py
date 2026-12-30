@@ -87,7 +87,9 @@ async def run(
         patch.object(
             c.bluetooth,
             "async_last_service_info",
-            lambda *a: SimpleNamespace(name=f"{flags};0:04:2F:00:00:01;eTRV"),
+            lambda *a: SimpleNamespace(
+                name=f"{flags};0:04:2F:00:00:01;eTRV", source="adapter"
+            ),
         ),
     ):
         client = c.EcoClient(hass, ADDRESS, 1234)
@@ -339,5 +341,40 @@ def test_waits_for_the_first_announcement(tmp_path) -> None:
 
         await run(device, tmp_path, scenario)
         assert device.connections == 1
+
+    asyncio.run(main())
+
+
+def test_slow_thermostat_does_not_block_other_adapters(tmp_path) -> None:
+    async def main() -> None:
+        hass = HomeAssistant(str(tmp_path))
+        slow, near, far = (FakeThermostat() for _ in range(3))
+        slow.release.clear()
+        devices = {"slow": slow, "near": near, "far": far}
+        sources = {"slow": "hall", "near": "hall", "far": "attic"}
+
+        async def connect(client_class, device, name, **kwargs):
+            return await devices[name].connect(client_class, device, name, **kwargs)
+
+        with (
+            patch.object(c, "establish_connection", connect),
+            patch.object(
+                c.bluetooth, "async_ble_device_from_address", lambda *a, **k: object()
+            ),
+            patch.object(
+                c.bluetooth,
+                "async_last_service_info",
+                lambda hass, address, _: SimpleNamespace(source=sources[address]),
+            ),
+        ):
+            reads = {}
+            for name in devices:
+                client = c.EcoClient(hass, name, 0)
+                reads[name] = asyncio.create_task(client.async_read(KEY))
+                await asyncio.sleep(0)
+            await reads["far"]
+            assert near.connections == 0, "one at a time on the same adapter"
+            slow.release.set()
+            await asyncio.gather(*reads.values())
 
     asyncio.run(main())

@@ -26,6 +26,9 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 import voluptuous as vol
 
@@ -61,6 +64,7 @@ _LOGGER = logging.getLogger(__name__)
 PAIRING_WAIT_SECONDS = 180
 SEARCH_SECONDS = 90
 
+_SECRET = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 _PIN = vol.All(vol.Coerce(int), vol.Range(min=0, max=9999))
 
 
@@ -243,7 +247,7 @@ class DanfossEcoConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="key",
             data_schema=vol.Schema(
-                {vol.Required(CONF_SECRET_KEY): str, **self._pin_schema()}
+                {vol.Required(CONF_SECRET_KEY): _SECRET, **self._pin_schema()}
             ),
             errors=errors,
         )

@@ -175,6 +175,7 @@ class TemperatureSetting(IntEnum):
 _MODE_OFFSET = 4
 _MODE_SCHEDULE = 0x1
 _MODE_VACATION = 0x2
+_MODE_PAUSE = 0x4  # "Reserved" in the specification
 _VACATION_START = 6
 _VACATION_END = 10
 
@@ -226,6 +227,11 @@ class Settings:
         return bool(self.raw[_MODE_OFFSET] & _MODE_VACATION)
 
     @property
+    def paused(self) -> bool:
+        """Return whether pause mode is on."""
+        return bool(self.raw[_MODE_OFFSET] & _MODE_PAUSE)
+
+    @property
     def vacation_start(self) -> datetime | None:
         """Return when a planned vacation starts."""
         return _timestamp(self.raw[_VACATION_START : _VACATION_START + 4])
@@ -255,10 +261,17 @@ class Settings:
         """Start or end vacation mode, returning to the mode from before."""
         mode = self.raw[_MODE_OFFSET]
         if on:
-            return self._replace(_MODE_OFFSET, bytes([mode | _MODE_VACATION]))
+            mode = mode & _MODE_SCHEDULE | _MODE_VACATION
+            return self._replace(_MODE_OFFSET, bytes([mode]))
         # Also drop the dates, or the thermostat would go straight back.
         ended = self._replace(_MODE_OFFSET, bytes([mode & ~_MODE_VACATION]))
         return ended.with_vacation_dates(None) if self.on_vacation else ended
+
+    def with_pause(self, on: bool) -> Settings:
+        """Start or end pause mode, returning to the mode from before."""
+        mode = self.raw[_MODE_OFFSET]
+        mode = mode & _MODE_SCHEDULE | _MODE_PAUSE if on else mode & ~_MODE_PAUSE
+        return self._replace(_MODE_OFFSET, bytes([mode]))
 
     def with_vacation_dates(self, dates: Vacation | None) -> Settings:
         """Plan a vacation, or cancel the planned one."""
@@ -322,6 +335,36 @@ class EcoState:
     def has_error(self, bit: ErrorBit) -> bool:
         """Return whether the thermostat reports an error."""
         return bool(self.errors >> bit & 1)
+
+    @property
+    def follows_schedule(self) -> bool:
+        """Return whether the schedule decides the temperature right now."""
+        settings = self.settings
+        return settings.scheduled and not settings.on_vacation and not settings.paused
+
+    def scheduled_temperature(self, moment: datetime) -> float:
+        """Return what the schedule asks for at a local time."""
+        since_midnight = timedelta(
+            hours=moment.hour, minutes=moment.minute, seconds=moment.second
+        )
+        at_home = any(
+            period.weekday == moment.weekday()
+            and period.start <= since_midnight < period.end
+            for period in self.schedule
+        )
+        return self.home_temperature if at_home else self.away_temperature
+
+    def next_schedule_change(self, moment: datetime) -> datetime | None:
+        """Return when a period starts or ends next, in the same time zone."""
+        midnight = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+        changes = (
+            midnight + timedelta(days=days) + offset
+            for days in range(8)
+            for period in self.schedule
+            if period.weekday == (moment.weekday() + days) % 7
+            for offset in (period.start, period.end)
+        )
+        return min((change for change in changes if change > moment), default=None)
 
 
 def _text(raw: bytes) -> str:
@@ -391,6 +434,7 @@ class Changes:
     set_point: float | None = None
     scheduled: bool | None = None
     vacation: bool | None = None
+    pause: bool | None = None
     # An empty tuple cancels the planned vacation.
     vacation_dates: Vacation | tuple[()] | None = None
     flags: dict[ConfigBit, bool] = field(default_factory=dict)
@@ -400,6 +444,7 @@ class Changes:
     days: dict[int, tuple[Period, ...]] = field(default_factory=dict)
     name: str | None = None
     clock: tuple[datetime, timedelta] | None = None
+    clear_clock_error: bool = False
 
     def __bool__(self) -> bool:
         """Whether there is anything to write."""
@@ -416,9 +461,13 @@ class Changes:
             set_point=pick("set_point"),
             scheduled=pick("scheduled"),
             # Choosing a mode ends the vacation, so it replaces an older request.
+            # Vacation and pause also replace each other.
             vacation=newer.vacation
-            if newer.scheduled is not None
+            if newer.scheduled is not None or newer.pause
             else pick("vacation"),
+            pause=newer.pause
+            if newer.scheduled is not None or newer.vacation
+            else pick("pause"),
             vacation_dates=pick("vacation_dates"),
             flags=self.flags | newer.flags,
             temperatures=self.temperatures | newer.temperatures,
@@ -427,6 +476,7 @@ class Changes:
             days=self.days | newer.days,
             name=pick("name"),
             clock=pick("clock"),
+            clear_clock_error=self.clear_clock_error or newer.clear_clock_error,
         )
 
     @property
@@ -450,6 +500,8 @@ class Changes:
             settings = settings.with_scheduled(self.scheduled)
         if self.vacation is not None:
             settings = settings.with_vacation(self.vacation)
+        if self.pause is not None:
+            settings = settings.with_pause(self.pause)
         if self.vacation_dates is not None:
             settings = settings.with_vacation_dates(self.vacation_dates or None)
         return settings
@@ -469,12 +521,24 @@ class Changes:
             home_temperature=new(self.home_temperature, state.home_temperature),
             away_temperature=new(self.away_temperature, state.away_temperature),
             name=new(self.name, state.name),
+            errors=state.errors & ~(self.clear_clock_error << ErrorBit.INVALID_TIME),
             schedule=tuple(sorted(schedule, key=lambda p: (p.weekday, p.start))),
         )
 
     def payloads(self, current: Mapping[str, bytes]) -> dict[str, bytes]:
         """Return the decrypted values to write, given the decrypted current ones."""
         result: dict[str, bytes] = {}
+        # The order matters. The thermostat refuses schedule mode while it reports
+        # an unset clock, and keeps reporting that until the error is cleared.
+        if self.clock is not None:
+            now, offset = self.clock
+            result[UUID_TIME] = struct.pack(
+                ">Ii", int(now.timestamp()), int(offset.total_seconds())
+            )
+        if self.clear_clock_error:
+            errors = int.from_bytes(current[UUID_ERRORS][:2], "big")
+            errors &= ~(1 << ErrorBit.INVALID_TIME)
+            result[UUID_ERRORS] = errors.to_bytes(2, "big") + current[UUID_ERRORS][2:]
         settings = self.apply_to_settings(Settings(current[UUID_SETTINGS])).raw
         if settings != current[UUID_SETTINGS]:
             result[UUID_SETTINGS] = settings
@@ -487,11 +551,6 @@ class Changes:
             )
         if self.name is not None:
             result[UUID_NAME] = encode_name(self.name)
-        if self.clock is not None:
-            now, offset = self.clock
-            result[UUID_TIME] = struct.pack(
-                ">Ii", int(now.timestamp()), int(offset.total_seconds())
-            )
         return result
 
     def _schedule_payloads(self, current: Mapping[str, bytes]) -> dict[str, bytes]:
